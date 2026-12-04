@@ -2,7 +2,15 @@
 
 [简体中文](README.zh-CN.md) · [Model choice](#model-choice) · [Hardware results](#hardware-results) · [Verification](#verification) · [Window tracking and caching experiments](benchmarks/window/window.md) · [Chinese to English and delivery tests](benchmarks/round7/README.md) · [Apache-2.0](LICENSE)
 
-**Windows developer preview · 0.1.0-alpha.1** Translate English ↔ Simplified Chinese on your PC. Press **Ctrl+Alt+F8** for the monitor under your pointer or **Ctrl+Alt+F9** to drag a region. Both shortcuts are customizable. Press **Tab** to switch between original and bilingual views, **Enter** to copy the chosen image, or **Esc** to cancel without changing the clipboard.
+**Windows developer preview · 0.1.0-alpha.1** Translate English ↔ Simplified Chinese locally. All three shortcuts are customizable.
+
+| Shortcut | Action |
+| --- | --- |
+| **Ctrl+Alt+F8** | Translate the monitor under the pointer |
+| **Ctrl+Alt+F9** | Drag a region to translate immediately |
+| **Ctrl+Alt+F10** | Capture a region, then copy the original or click **Translate** (T) to start OCR and translation |
+
+Use **1** for Original, **2** for Bilingual and **3** for Replace, or cycle with **Tab**. **Enter** copies the selected image. **Esc** cancels without changing the clipboard. Replacement changes only the screenshot. A tightly cropped paragraph can add a reading area below the original in the bilingual image.
 
 ![Gloside translating a generated sample on Windows](docs/preview.png)
 

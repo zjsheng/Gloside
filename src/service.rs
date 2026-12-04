@@ -149,8 +149,9 @@ impl Service {
                             ocr_ms = elapsed;
                             drop(bmp);
                             sources = blocks.iter().map(|b| b.rect).collect();
-                            blocks.retain(|b| crate::filter::should_translate(&b.text, english));
                             blocks.sort_by_key(|b| (b.rect[1], b.rect[0]));
+                            blocks = crate::paragraph::group(blocks, english);
+                            blocks.retain(|b| crate::filter::should_translate(&b.text, english));
                             let mut translated = Vec::new();
                             // Split just the first group to show a quick preview without
                             // moving every subsequent line into a different context.

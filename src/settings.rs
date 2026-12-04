@@ -66,8 +66,8 @@ pub struct Settings {
     pub ocr: bool,
     pub mt: bool,
     pub idle: usize,
-    pub keys: [Shortcut; 2],
-    pub ids: [i32; 2],
+    pub keys: [Shortcut; 3],
+    pub ids: [i32; 3],
 }
 impl Settings {
     pub fn load() -> Self {
@@ -75,6 +75,9 @@ impl Settings {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
+        Self::from_json(&v)
+    }
+    fn from_json(v: &Value) -> Self {
         let keys = std::array::from_fn(|i| {
             let a = &v["keys"][i];
             a[0].as_u64()
@@ -95,7 +98,7 @@ impl Settings {
                 .filter(|n| [15, 60, 180, 0].contains(n))
                 .unwrap_or(60) as usize,
             keys,
-            ids: [0; 2],
+            ids: [0; 3],
         }
     }
     pub fn save(&self) -> bool {
@@ -116,7 +119,12 @@ impl Settings {
         if self.ids[i] != 0 && self.keys[i] == key {
             return true;
         }
-        if self.keys[1 - i] == key && self.ids[1 - i] != 0 {
+        if self
+            .keys
+            .iter()
+            .enumerate()
+            .any(|(j, other)| j != i && *other == key && self.ids[j] != 0)
+        {
             return false;
         }
         let id = if self.ids[i] == 10 + i as i32 {
@@ -151,6 +159,15 @@ pub unsafe fn tray(hwnd: HWND, op: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn migrate_two_shortcuts() {
+        let mut cfg = Settings::from_json(&json!({"keys":[[3,65],[3,66]]}));
+        assert_eq!(cfg.keys[0].name(), "Ctrl + Alt + A");
+        assert_eq!(cfg.keys[1].name(), "Ctrl + Alt + B");
+        assert_eq!(cfg.keys[2].name(), "Ctrl + Alt + F10");
+        cfg.ids[0] = 10;
+        assert!(!unsafe { cfg.bind(std::ptr::null_mut(), 2, cfg.keys[0]) });
+    }
     #[test]
     fn valid_bindings() {
         assert_eq!(Shortcut::parse(3, 119).unwrap().name(), "Ctrl + Alt + F8");

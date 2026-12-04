@@ -7,10 +7,13 @@ mod engine;
 mod filter;
 mod monitor;
 mod overlay;
+mod paragraph;
+mod reading;
+mod replacement;
 mod service;
 mod settings;
 use bitmap::*;
-use overlay::Overlay;
+use overlay::{Action, Overlay, View};
 use service::{Service, Update};
 use settings::{tray, Settings, Shortcut};
 use std::{
@@ -149,19 +152,28 @@ impl App {
         button(
             0,
             26,
-            100,
-            295,
-            53,
+            96,
+            194,
+            52,
             t(zh, "全屏翻译", "Translate screen"),
             true,
         );
         button(
             1,
-            335,
-            100,
-            299,
-            53,
+            232,
+            96,
+            194,
+            52,
             t(zh, "框选翻译", "Translate region"),
+            false,
+        );
+        button(
+            13,
+            438,
+            96,
+            196,
+            52,
+            t(zh, "截图后手动翻译", "Capture first"),
             false,
         );
         let titles = [
@@ -172,6 +184,7 @@ impl App {
             t(zh, "空闲后释放模型", "Unload after idle"),
             t(zh, "全屏快捷键", "Screen shortcut"),
             t(zh, "框选快捷键", "Region shortcut"),
+            t(zh, "截图快捷键 · 手动翻译", "Capture first shortcut"),
         ];
         let gpu = |g| {
             if g {
@@ -217,11 +230,20 @@ impl App {
             },
             bind(0),
             bind(1),
+            bind(2),
         ];
-        for i in 0..7 {
-            let y = 170 + i as i32 * 43;
+        for i in 0..8 {
+            let y = 159 + i as i32 * 39;
             txt(29, y, 272, 36, titles[i], 15, INK, false);
-            button(i + 2, 335, y, 299, 36, &opts[i], false);
+            button(
+                if i == 7 { 14 } else { i + 2 },
+                335,
+                y,
+                299,
+                34,
+                &opts[i],
+                false,
+            );
         }
         txt(
             29,
@@ -347,7 +369,7 @@ impl App {
         ShowWindow(self.layer, SW_HIDE);
         // Stay in the tray after closing the preview. Only an explicit user action reopens settings.
     }
-    unsafe fn begin(&mut self, area: bool) {
+    unsafe fn begin(&mut self, area: bool, manual: bool) {
         if self.current.is_some() {
             self.finish();
             return;
@@ -384,6 +406,7 @@ impl App {
             }
         };
         let mut state = Overlay::new(screen, area);
+        state.manual = manual;
         if !area {
             state.submit(
                 rect(0, 0, state.screen.w, state.screen.h),
@@ -418,8 +441,8 @@ impl App {
         self.notice.clear();
         self.record = None;
         match id {
-            0 | 1 => {
-                self.begin(id == 1);
+            0 | 1 | 13 => {
+                self.begin(id != 0, id == 13);
                 return;
             }
             12 => self.cfg.cache = !self.cfg.cache,
@@ -436,8 +459,8 @@ impl App {
                 };
                 let _ = self.service.tx.try_send(service::Work::Release);
             }
-            7 | 8 => {
-                self.record = Some(id - 7);
+            7 | 8 | 14 => {
+                self.record = Some(if id == 14 { 2 } else { id - 7 });
                 self.notice = t(
                     self.cfg.zh(),
                     "按下新组合键，Esc 取消。",
@@ -475,36 +498,44 @@ impl App {
         }
         self.persist()
     }
-    unsafe fn preview_action(&mut self, i: usize) {
+    unsafe fn preview_action(&mut self, action: Action) {
         let Some(state) = &mut self.current else {
             return;
         };
-        match i {
-            0 if state.translated.is_some() => state.source = !state.source,
-            1 if state.translated.is_some() => {
-                state.panel = !state.panel;
-                state.source = false
+        let zh = self.cfg.zh();
+        match action {
+            Action::Translate if state.waiting => {
+                if let Some(r) = state.selection {
+                    state.submit(r, &self.service, &self.cfg);
+                }
             }
-            2 => {
+            Action::View(v) => state.choose(v, zh),
+            Action::Panel if state.translated.is_some() => {
+                state.panel = !state.panel;
+                if state.panel {
+                    state.view = View::Bilingual;
+                }
+            }
+            Action::Cancel => {
                 self.finish();
                 return;
             }
-            3 if state.partial && !state.source => {
+            Action::Copy if state.partial && state.view != View::Original => {
                 state.status = t(
-                    self.cfg.zh(),
+                    zh,
                     "译文尚未完成，可切换原图复制",
                     "Still translating · switch to original to copy",
                 )
-                .into();
+                .into()
             }
-            3 if state.selection.is_some() => {
+            Action::Copy if state.selection.is_some() => {
                 if state.copy(self.layer) {
-                    self.notice = t(self.cfg.zh(), "图片已复制", "Image copied").into();
+                    self.notice = t(zh, "图片已复制", "Image copied").into();
                     self.finish();
                     return;
                 }
                 state.status = t(
-                    self.cfg.zh(),
+                    zh,
                     "无法写入剪贴板，请重试",
                     "Clipboard unavailable · try again",
                 )
@@ -518,13 +549,25 @@ impl App {
         if self.current.is_some() {
             match code {
                 27 => self.finish(),
-                13 => self.preview_action(3),
-                9 => self.preview_action(0),
+                13 => self.preview_action(Action::Copy),
+                9 => {
+                    let o = self.current.as_ref().unwrap();
+                    let next = match o.view {
+                        View::Bilingual => View::Original,
+                        View::Original if !o.partial => View::Replacement,
+                        _ => View::Bilingual,
+                    };
+                    self.preview_action(Action::View(next))
+                }
+                49 => self.preview_action(Action::View(View::Original)),
+                50 => self.preview_action(Action::View(View::Bilingual)),
+                51 => self.preview_action(Action::View(View::Replacement)),
+                84 => self.preview_action(Action::Translate),
                 32 => {
                     self.current.as_mut().unwrap().peek = true;
                     redraw(self.layer)
                 }
-                80 => self.preview_action(1),
+                80 => self.preview_action(Action::Panel),
                 _ => {}
             }
         } else if let Some(i) = self.record {
@@ -650,7 +693,7 @@ impl App {
             WM_HOTKEY => {
                 if let Some(i) = self.cfg.ids.iter().position(|id| *id == w as i32) {
                     if self.record.is_none() {
-                        self.begin(i == 1)
+                        self.begin(i != 0, i == 2)
                     }
                 }
             }
@@ -684,8 +727,10 @@ impl App {
                         state.anchor = Some((x, y));
                         state.cursor = (x, y);
                         SetCapture(hw);
-                    } else if let Some(i) = state.buttons().iter().position(|r| inside(*r, x, y)) {
-                        self.preview_action(i)
+                    } else if let Some((_, action)) =
+                        state.buttons().into_iter().find(|(r, _)| inside(*r, x, y))
+                    {
+                        self.preview_action(action)
                     }
                 }
             }
@@ -703,7 +748,7 @@ impl App {
                         ReleaseCapture();
                         let r = overlay::pick(a, (x, y), o.screen.w, o.screen.h);
                         if r.right - r.left >= 4 && r.bottom - r.top >= 4 {
-                            o.submit(r, &self.service, &self.cfg)
+                            o.select(r, &self.service, &self.cfg)
                         }
                         redraw(hw)
                     }
@@ -713,9 +758,9 @@ impl App {
                 if let Some(o) = &mut self.current {
                     if o.panel {
                         o.offset = if (w >> 16) as i16 > 0 {
-                            o.offset.saturating_sub(3)
+                            o.offset.saturating_sub(1)
                         } else {
-                            (o.offset + 3).min(o.lines.len().saturating_sub(1))
+                            (o.offset + 1).min(o.lines.len().saturating_sub(1))
                         };
                         redraw(self.layer)
                     }
@@ -731,6 +776,7 @@ impl App {
                     (12, t(zh, "打开设置", "Settings")),
                     (1, t(zh, "全屏翻译", "Translate screen")),
                     (2, t(zh, "框选翻译", "Translate region")),
+                    (14, t(zh, "截图后手动翻译", "Capture first")),
                     (10, t(zh, "立即释放", "Unload models")),
                     (11, t(zh, "退出", "Quit")),
                 ] {
@@ -936,7 +982,7 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
         if let Err(e) = bridge::listen(move |lines, en| shared.browser(lines, en)) {
             notice = e;
         }
-        for i in 0..2 {
+        for i in 0..cfg.keys.len() {
             let key = cfg.keys[i];
             if !cfg.bind(main, i, key) {
                 notice = t(
@@ -1024,13 +1070,13 @@ mod integration {
             )];
             o.finish(Ok(lines.clone()), true);
             o.partial = true;
-            assert!(!o.source && o.translated.is_some());
-            o.source = true;
+            assert!(o.view == View::Bilingual && o.translated.is_some());
+            o.view = View::Original;
             o.finish(Ok(lines), true);
-            assert!(o.source && !o.partial);
+            assert!(o.view == View::Original && !o.partial);
             o.partial = true;
             o.finish(Err("test failure".into()), true);
-            assert!(o.translated.is_none() && o.lines.is_empty() && o.source);
+            assert!(o.translated.is_none() && o.lines.is_empty() && o.view == View::Original);
         }
     }
     #[test]
@@ -1089,6 +1135,59 @@ mod integration {
         assert!(IsWindowVisible(main) != 0);
         click_translate(0);
         assert!(IsWindowVisible(main) == 0 && IsWindowVisible(layer) != 0);
+        SendMessageW(layer, WM_KEYDOWN, 27, 0);
+        SendMessageW(main, DO, 11, 0);
+        let ticket = || {
+            APP.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .unwrap()
+                    .service
+                    .ticket
+                    .load(Ordering::SeqCst)
+            })
+        };
+        let before = ticket();
+        click_translate(13);
+        assert!(IsWindowVisible(main) == 0 && IsWindowVisible(layer) != 0);
+        SendMessageW(layer, WM_LBUTTONDOWN, 1, coords(20, 18));
+        SendMessageW(layer, WM_MOUSEMOVE, 1, coords(740, 348));
+        SendMessageW(layer, WM_LBUTTONUP, 0, coords(740, 348));
+        assert_eq!(ticket(), before);
+        APP.with(|slot| {
+            let a = slot.borrow();
+            let o = a.as_ref().unwrap().current.as_ref().unwrap();
+            assert!(o.waiting && o.ticket == 0 && o.lines.is_empty() && o.view == View::Original);
+        });
+        let click_tool = |action| {
+            let r = APP.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .unwrap()
+                    .current
+                    .as_ref()
+                    .unwrap()
+                    .buttons()
+                    .into_iter()
+                    .find(|(_, a)| *a == action)
+                    .unwrap()
+                    .0
+            });
+            SendMessageW(
+                layer,
+                WM_LBUTTONDOWN,
+                1,
+                coords(
+                    ((r.left + r.right) / 2) as isize,
+                    ((r.top + r.bottom) / 2) as isize,
+                ),
+            );
+        };
+        click_tool(Action::Translate);
+        let started = ticket();
+        assert_ne!(before, started);
+        SendMessageW(layer, WM_KEYDOWN, 84, 0);
+        assert_eq!(ticket(), started);
         let until = std::time::Instant::now() + Duration::from_secs(90);
         let mut msg: MSG = zeroed();
         loop {
@@ -1109,6 +1208,18 @@ mod integration {
             assert!(std::time::Instant::now() < until, "Preview timed out");
             std::thread::sleep(Duration::from_millis(20));
         }
+        click_tool(Action::View(View::Replacement));
+        APP.with(|slot| {
+            let a = slot.borrow();
+            let o = a.as_ref().unwrap().current.as_ref().unwrap();
+            assert_eq!(o.view, View::Replacement);
+            let original = o.screen.crop(o.selection.unwrap()).unwrap();
+            let replaced = o.active_image().unwrap();
+            assert_eq!((original.w, original.h), (replaced.w, replaced.h));
+            assert_ne!(original.bmp(), replaced.bmp());
+        });
+        SendMessageW(layer, WM_KEYDOWN, 50, 0);
+        assert_eq!(ticket(), started);
         SendMessageW(layer, WM_KEYDOWN, 9, 0);
         APP.with(|slot| {
             assert!(
@@ -1118,7 +1229,8 @@ mod integration {
                     .current
                     .as_ref()
                     .unwrap()
-                    .source
+                    .view
+                    == View::Original
             )
         });
         SendMessageW(layer, WM_KEYDOWN, 27, 0);
@@ -1183,7 +1295,7 @@ mod integration {
             };
             let buf = Image::new(660, 698).unwrap();
             app.draw(buf.dc);
-            assert_eq!(app.buttons.len(), 12);
+            assert_eq!(app.buttons.len(), 14);
             let frame = Image::new(850, 530).unwrap();
             o.paint(frame.dc, true);
             if let Some(dir) = std::env::var_os("GLOSIDE_SAMPLE_OUTPUT") {
