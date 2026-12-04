@@ -5,5 +5,9 @@
   "description": "Translate English and Simplified Chinese web text side by side using Gloside on your PC.",
   "permissions": ["activeTab", "scripting", "nativeMessaging"],
   "background": { "service_worker": "worker.js" },
-  "action": { "default_title": "Gloside · Translate this page / 翻译此页" }
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
+  "action": {
+    "default_title": "Gloside · Translate this page / 翻译此页",
+    "default_icon": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png" }
+  }
 }

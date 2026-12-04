@@ -94,7 +94,10 @@ function relayChecks() {
     assert.deepEqual(await page.evaluate(()=>requests.at(-1)),{lines:["新建任务"],to_english:true});
     await click("Restore");
     await page.evaluate(()=>window.hold=true);
-    await click("Translate page"); await click("Restore");
+    await click("Translate page");
+    assert(await page.getByRole("button", {name:"Translating…"}).isDisabled());
+    assert.equal(await page.getByRole("status").getAttribute("data-state"), "working");
+    await click("Restore");
     await page.evaluate(()=>window.resume());
     await page.evaluate(()=>new Promise(requestAnimationFrame));
     assert.equal(await page.locator("main").innerHTML(),original);
@@ -103,6 +106,14 @@ function relayChecks() {
     await page.evaluate(()=>new Promise(requestAnimationFrame));
     assert.equal(await page.locator("[data-gloside]").count(),0);
     await click("Close and restore");
+    await page.setViewportSize({width:320,height:290});
+    await page.evaluate(()=>{window.chrome.i18n.getUILanguage=()=>"zh-CN";});
+    await page.addScriptTag({content:source("page.js")});
+    const card = page.getByRole("region",{name:"Gloside 网页翻译"});
+    assert(await card.evaluate(el=>el.scrollWidth<=el.clientWidth));
+    assert(await page.getByRole("button",{name:"翻译此页"}).evaluate(el=>el.matches(":focus")));
+    await page.keyboard.press("Escape");
+    assert.equal(await card.count(),0);
     assert.deepEqual(errors,[]);
     console.log("PASS: relay limits/isolation, privacy, batch sizes, bilingual rendering, undo, stale replies");
   } finally { await browser.close(); }

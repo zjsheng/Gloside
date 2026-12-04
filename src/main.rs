@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 #![cfg(windows)]
 mod bitmap;
+mod brand;
 mod bridge;
 mod cache;
 mod engine;
@@ -12,6 +13,8 @@ mod reading;
 mod replacement;
 mod service;
 mod settings;
+mod theme;
+mod ui;
 use bitmap::*;
 use overlay::{Action, Overlay, View};
 use service::{Service, Update};
@@ -30,10 +33,8 @@ use windows_sys::Win32::{
 };
 const TRAY: u32 = WM_APP + 6;
 const DO: u32 = WM_APP + 7;
-const BLUE: u32 = 0x00cc5a15;
-const INK: u32 = 0x00432b17;
-const MUTED: u32 = 0x00765d48;
-const BG: u32 = 0x00fcf8f4;
+const IDLE: [usize; 4] = [15, 60, 180, 0];
+const MOUSE_LEAVE: u32 = 0x02a3;
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
 struct App {
     main: HWND,
@@ -47,7 +48,11 @@ struct App {
     focus: usize,
     notice: String,
     devices: (Option<bool>, Option<bool>),
-    metrics: String,
+    metrics: [String; 4],
+    page: usize,
+    hover: Option<usize>,
+    keyboard: bool,
+    logo: HICON,
     scale: f32,
     demo: bool,
 }
@@ -77,291 +82,6 @@ fn scaled(r: RECT, s: f32) -> RECT {
     }
 }
 impl App {
-    unsafe fn draw(&mut self, dc: HDC) {
-        let zh = self.cfg.zh();
-        let scale = self.scale;
-        let boxat = |x, y, w, h| scaled(rect(x, y, w, h), scale);
-        let txt = |x, y, w, h, s: &str, size: i32, color, bold| {
-            label(
-                dc,
-                boxat(x, y, w, h),
-                s,
-                (size as f32 * scale).round() as i32,
-                color,
-                bold,
-            )
-        };
-        fill(dc, boxat(0, 0, 660, 698), BG);
-        fill(dc, boxat(0, 0, 660, 80), 0xffffff);
-        fill(dc, boxat(26, 20, 40, 40), BLUE);
-        txt(35, 18, 30, 42, "G", 27, 0xffffff, true);
-        txt(78, 12, 210, 34, "Gloside", 23, INK, true);
-        txt(
-            79,
-            44,
-            325,
-            23,
-            t(
-                zh,
-                "本机离线翻译   /   开发预览",
-                "Local translation   /   Developer preview",
-            ),
-            13,
-            MUTED,
-            false,
-        );
-        let home = engine::home();
-        let ready = home.join("models/Hy-MT2-1.8B-Q4_K_M.gguf").is_file()
-            && home.join("ocr/onnxruntime.dll").is_file();
-        txt(
-            463,
-            22,
-            178,
-            36,
-            if ready {
-                t(zh, "●   本地模型已安装", "●   Models installed")
-            } else {
-                t(zh, "缺少本地模型", "Models required")
-            },
-            14,
-            if ready { 0x00677710 } else { 0x003665aa },
-            true,
-        );
-        self.buttons.clear();
-        let mut button = |id: usize, x, y, w, h, title: &str, primary: bool| {
-            let r = boxat(x, y, w, h);
-            let focus = self.focus == id;
-            fill(dc, r, if focus { 0x00e39952 } else { 0x00ebe1d5 });
-            fill(
-                dc,
-                boxat(x + 2, y + 2, w - 4, h - 4),
-                if primary { BLUE } else { 0xffffff },
-            );
-            txt(
-                x + 12,
-                y,
-                w - 20,
-                h,
-                title,
-                15,
-                if primary { 0xffffff } else { INK },
-                true,
-            );
-            self.buttons.push((r, id));
-        };
-        button(
-            0,
-            26,
-            96,
-            194,
-            52,
-            t(zh, "全屏翻译", "Translate screen"),
-            true,
-        );
-        button(
-            1,
-            232,
-            96,
-            194,
-            52,
-            t(zh, "框选翻译", "Translate region"),
-            false,
-        );
-        button(
-            13,
-            438,
-            96,
-            196,
-            52,
-            t(zh, "截图后手动翻译", "Capture first"),
-            false,
-        );
-        let titles = [
-            t(zh, "翻译方向", "Translation direction"),
-            t(zh, "界面语言", "Interface language"),
-            t(zh, "文字识别设备", "OCR device"),
-            t(zh, "离线翻译设备", "Translation device"),
-            t(zh, "空闲后释放模型", "Unload after idle"),
-            t(zh, "全屏快捷键", "Screen shortcut"),
-            t(zh, "框选快捷键", "Region shortcut"),
-            t(zh, "截图快捷键 · 手动翻译", "Capture first shortcut"),
-        ];
-        let gpu = |g| {
-            if g {
-                t(zh, "GPU 优先", "Prefer GPU")
-            } else {
-                "CPU"
-            }
-        };
-        let bind = |i: usize| {
-            if self.record == Some(i) {
-                t(zh, "请按新组合键…", "Press a shortcut…").to_string()
-            } else {
-                format!(
-                    "{}{}",
-                    self.cfg.keys[i].name(),
-                    if !self.demo && self.cfg.ids[i] == 0 {
-                        "  !"
-                    } else {
-                        ""
-                    }
-                )
-            }
-        };
-        let opts = [
-            if self.cfg.english {
-                "简体中文  →  English"
-            } else {
-                "English  →  简体中文"
-            }
-            .to_string(),
-            [
-                t(zh, "跟随 Windows", "Follow Windows"),
-                "简体中文",
-                "English",
-            ][self.cfg.lang]
-                .to_string(),
-            gpu(self.cfg.ocr).into(),
-            gpu(self.cfg.mt).into(),
-            if self.cfg.idle == 0 {
-                t(zh, "保持载入", "Keep loaded").to_string()
-            } else {
-                format!("{} s", self.cfg.idle)
-            },
-            bind(0),
-            bind(1),
-            bind(2),
-        ];
-        for i in 0..8 {
-            let y = 159 + i as i32 * 39;
-            txt(29, y, 272, 36, titles[i], 15, INK, false);
-            button(
-                if i == 7 { 14 } else { i + 2 },
-                335,
-                y,
-                299,
-                34,
-                &opts[i],
-                false,
-            );
-        }
-        txt(
-            29,
-            472,
-            270,
-            36,
-            t(zh, "翻译缓存", "Translation cache"),
-            15,
-            INK,
-            false,
-        );
-        button(
-            12,
-            335,
-            472,
-            299,
-            36,
-            match (zh, self.cfg.cache) {
-                (true, false) => "关闭",
-                (true, true) => "开启",
-                (false, false) => "Off",
-                (false, true) => "On",
-            },
-            self.cfg.cache,
-        );
-        txt(
-            29,
-            509,
-            612,
-            27,
-            t(
-                zh,
-                "开启后，原文和译文暂存在本机内存中以加快重复翻译。关闭或退出时清空。",
-                "Reuses text and translations in memory. Turning this off or quitting clears them.",
-            ),
-            13,
-            MUTED,
-            false,
-        );
-        txt(29, 537, 605, 30, &self.metrics, 14, INK, true);
-        let dev = |x| match x {
-            Some(true) => "GPU",
-            Some(false) => "CPU",
-            None => "–",
-        };
-        txt(
-            28,
-            575,
-            395,
-            28,
-            &format!(
-                "OCR  {}    /    {}  {}     ·    {}",
-                dev(self.devices.0),
-                t(zh, "翻译", "MT"),
-                dev(self.devices.1),
-                t(zh, "实际设备", "Active devices")
-            ),
-            14,
-            MUTED,
-            false,
-        );
-        button(
-            9,
-            441,
-            571,
-            193,
-            36,
-            t(zh, "立即释放", "Unload models"),
-            false,
-        );
-        let msg = if !self.notice.is_empty() {
-            self.notice.as_str()
-        } else if (self.cfg.ocr && self.devices.0 == Some(false))
-            || (self.cfg.mt && self.devices.1 == Some(false))
-        {
-            t(
-                zh,
-                "正在使用 CPU 回退。后续任务自动重试 GPU，立即释放可重置等待。",
-                "CPU fallback. Future jobs retry GPU automatically. Unload to retry sooner.",
-            )
-        } else if !ready {
-            t(
-                zh,
-                "请按 docs/engine.md 配置模型。",
-                "See docs/engine.md for setup.",
-            )
-        } else {
-            t(
-                zh,
-                "点击选项切换设置。按 Esc 退出翻译，按住空格查看原图。",
-                "Click to change options. Esc closes the overlay. Hold Space to peek. ",
-            )
-        };
-        txt(28, 612, 610, 28, msg, 14, INK, false);
-        txt(
-            28,
-            647,
-            375,
-            30,
-            t(
-                zh,
-                "关闭窗口后仍可从系统托盘使用",
-                "Closing hides this window in the tray.",
-            ),
-            13,
-            MUTED,
-            false,
-        );
-        button(
-            10,
-            441,
-            643,
-            193,
-            36,
-            t(zh, "退出 Gloside", "Quit Gloside"),
-            false,
-        );
-    }
     unsafe fn finish(&mut self) {
         self.service.cancel();
         self.current = None;
@@ -424,6 +144,10 @@ impl App {
             r.bottom - r.top,
             SWP_SHOWWINDOW,
         );
+        if let Some(state) = &mut self.current {
+            state.scale = (GetDpiForWindow(self.layer) as f32 / 96.).max(1.);
+        }
+        self.hover = None;
         SetForegroundWindow(self.layer);
         SetFocus(self.layer);
         redraw(self.layer);
@@ -447,17 +171,23 @@ impl App {
             }
             12 => self.cfg.cache = !self.cfg.cache,
             2 => self.cfg.english = !self.cfg.english,
-            3 => self.cfg.lang = (self.cfg.lang + 1) % 3,
-            4 => self.cfg.ocr = !self.cfg.ocr,
-            5 => self.cfg.mt = !self.cfg.mt,
-            6 => {
-                self.cfg.idle = match self.cfg.idle {
-                    15 => 60,
-                    60 => 180,
-                    180 => 0,
-                    _ => 15,
-                };
-                let _ = self.service.tx.try_send(service::Work::Release);
+            20..=22 => {
+                self.page = id;
+                PostMessageW(self.main, WM_APP + 18, 0, 0);
+                self.hover = None;
+                self.buttons.clear();
+                redraw(self.main);
+                return;
+            }
+            30..=32 => self.cfg.lang = id - 30,
+            33..=34 => self.cfg.ocr = id == 34,
+            35..=36 => self.cfg.mt = id == 36,
+            37..=40 => {
+                let idle = IDLE[id - 37];
+                if self.cfg.idle != idle {
+                    self.cfg.idle = idle;
+                    let _ = self.service.tx.try_send(service::Work::Release);
+                }
             }
             7 | 8 | 14 => {
                 self.record = Some(if id == 14 { 2 } else { id - 7 });
@@ -491,7 +221,11 @@ impl App {
                 if self.current.is_some() {
                     self.finish()
                 }
+                self.page = 20;
+                self.focus = 1;
+                self.keyboard = false;
                 show(self.main);
+                PostMessageW(self.main, WM_APP + 18, 0, 0);
                 return;
             }
             _ => return,
@@ -591,6 +325,7 @@ impl App {
         } else {
             match code {
                 9 => {
+                    self.keyboard = true;
                     let n = self.buttons.len();
                     if n != 0 {
                         let current = self
@@ -717,6 +452,7 @@ impl App {
             WM_LBUTTONDOWN if hw == self.main => {
                 if let Some((_, id)) = self.buttons.iter().copied().find(|(r, _)| inside(*r, x, y))
                 {
+                    self.keyboard = false;
                     self.focus = id;
                     self.action(id)
                 }
@@ -734,8 +470,56 @@ impl App {
                     }
                 }
             }
+            MOUSE_LEAVE => {
+                self.hover = None;
+                if let Some(o) = &mut self.current {
+                    o.hover = None;
+                }
+                redraw(hw);
+            }
+            WM_MOUSEMOVE if hw == self.main => {
+                let hover = self
+                    .buttons
+                    .iter()
+                    .find(|(r, _)| inside(*r, x, y))
+                    .map(|x| x.1);
+                if self.hover != hover {
+                    if hover.is_some() {
+                        let mut track = TRACKMOUSEEVENT {
+                            cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: hw,
+                            dwHoverTime: 0,
+                        };
+                        TrackMouseEvent(&mut track);
+                    }
+                    self.hover = hover;
+                    redraw(hw);
+                }
+                SetCursor(LoadCursorW(
+                    null_mut(),
+                    if hover.is_some() { IDC_HAND } else { IDC_ARROW },
+                ));
+            }
             WM_MOUSEMOVE if hw == self.layer => {
                 if let Some(state) = &mut self.current {
+                    if state.selection.is_some() {
+                        let hover = state
+                            .buttons()
+                            .into_iter()
+                            .find(|(r, _)| inside(*r, x, y))
+                            .map(|x| x.1);
+                        SetCursor(LoadCursorW(
+                            null_mut(),
+                            if hover.is_some() { IDC_HAND } else { IDC_ARROW },
+                        ));
+                        if state.hover != hover {
+                            state.hover = hover;
+                            redraw(hw);
+                        }
+                    } else {
+                        SetCursor(LoadCursorW(null_mut(), IDC_CROSS));
+                    }
                     if state.anchor.is_some() {
                         state.cursor = (x, y);
                         redraw(hw)
@@ -773,11 +557,11 @@ impl App {
                 let menu = CreatePopupMenu();
                 let zh = self.cfg.zh();
                 for (id, s) in [
-                    (12, t(zh, "打开设置", "Settings")),
+                    (12, t(zh, "打开 Gloside", "Open Gloside")),
                     (1, t(zh, "全屏翻译", "Translate screen")),
                     (2, t(zh, "框选翻译", "Translate region")),
-                    (14, t(zh, "截图后手动翻译", "Capture first")),
-                    (10, t(zh, "立即释放", "Unload models")),
+                    (14, t(zh, "截图", "Capture first")),
+                    (10, t(zh, "释放模型", "Unload models")),
                     (11, t(zh, "退出", "Quit")),
                 ] {
                     AppendMenuW(menu, MF_STRING, id, wide(s).as_ptr());
@@ -821,7 +605,7 @@ unsafe fn sample() -> Result<Image, String> {
             rect(36, 30 + i as i32 * 65, 400, 45),
             s,
             22,
-            INK,
+            theme::rgb(0x17243a),
             false,
         );
     }
@@ -839,6 +623,58 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, w: usize, l: isize) -> isize 
             }
         });
     }
+    if msg == WM_DPICHANGED && l != 0 {
+        let suggested = *(l as *const RECT);
+        let dpi = (w & 0xffff) as u32;
+        let main = APP.with(|slot| {
+            let Ok(mut slot) = slot.try_borrow_mut() else {
+                return false;
+            };
+            let Some(app) = slot.as_mut() else {
+                return false;
+            };
+            if hw != app.main {
+                return false;
+            }
+            let mut info: MONITORINFO = zeroed();
+            info.cbSize = std::mem::size_of_val(&info) as u32;
+            if GetMonitorInfoW(
+                MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST),
+                &mut info,
+            ) == 0
+            {
+                return false;
+            }
+            let work = info.rcWork;
+            let mut frame = rect(0, 0, 0, 0);
+            let style = GetWindowLongW(hw, GWL_STYLE) as u32;
+            AdjustWindowRectExForDpi(&mut frame, style, 0, 0, dpi);
+            let extra_w = frame.right - frame.left;
+            let extra_h = frame.bottom - frame.top;
+            app.scale = (dpi as f32 / 96.)
+                .min((work.right - work.left - extra_w) as f32 / ui::W as f32)
+                .min((work.bottom - work.top - extra_h) as f32 / ui::H as f32)
+                .clamp(0.65, 3.);
+            let client = scaled(rect(0, 0, ui::W, ui::H), app.scale);
+            let (width, height) = (client.right + extra_w, client.bottom + extra_h);
+            let x = suggested.left.min(work.right - width).max(work.left);
+            let y = suggested.top.min(work.bottom - height).max(work.top);
+            SetWindowPos(
+                hw,
+                null_mut(),
+                x,
+                y,
+                width,
+                height,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
+            redraw(hw);
+            true
+        });
+        if main {
+            return 0;
+        }
+    }
     if msg == WM_SHOWWINDOW || msg == WM_SIZE {
         PostMessageW(hw, WM_APP + 18, 0, 0);
     }
@@ -850,7 +686,7 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, w: usize, l: isize) -> isize 
                         let _ = app
                             .service
                             .usage
-                            .send(IsWindowVisible(hw) != 0 && IsIconic(hw) == 0);
+                            .send(app.page == 20 && IsWindowVisible(hw) != 0 && IsIconic(hw) == 0);
                     }
                 }
             }
@@ -894,6 +730,7 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, w: usize, l: isize) -> isize 
             | WM_SYSKEYDOWN
             | WM_LBUTTONDOWN
             | WM_LBUTTONUP
+            | MOUSE_LEAVE
             | WM_MOUSEMOVE
             | WM_MOUSEWHEEL
             | WM_RBUTTONDOWN
@@ -938,10 +775,11 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
         return Err("Window class unavailable".into());
     }
     let scale = (GetDpiForSystem() as f32 / 96.)
-        .min((GetSystemMetrics(SM_CYSCREEN) - 95) as f32 / 698.)
-        .clamp(0.8, 3.0);
+        .min((GetSystemMetrics(SM_CYSCREEN) - 95) as f32 / ui::H as f32)
+        .min((GetSystemMetrics(SM_CXSCREEN) - 32) as f32 / ui::W as f32)
+        .clamp(0.65, 3.0);
     let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    let mut bounds = scaled(rect(0, 0, 660, 698), scale);
+    let mut bounds = scaled(rect(0, 0, ui::W, ui::H), scale);
     AdjustWindowRectExForDpi(&mut bounds, style, 0, 0, GetDpiForSystem());
     let main = CreateWindowExW(
         0,
@@ -974,6 +812,10 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
     if main.is_null() || layer.is_null() {
         return Err("Cannot create Gloside windows".into());
     }
+    let logo = brand::icon((38. * scale).round() as i32);
+    let small = brand::icon(GetSystemMetrics(SM_CXSMICON));
+    SendMessageW(main, WM_SETICON, ICON_SMALL as _, small as isize);
+    SendMessageW(main, WM_SETICON, ICON_BIG as _, logo as isize);
     let (service, inbox) = Service::start(main as isize);
     let mut cfg = Settings::load();
     let mut notice = String::new();
@@ -987,8 +829,8 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
             if !cfg.bind(main, i, key) {
                 notice = t(
                     cfg.zh(),
-                    "快捷键冲突，请点击带 ! 的快捷键更换",
-                    "Choose a new shortcut for entries marked !",
+                    "快捷键冲突，请在「快捷键」页修改标记的组合键",
+                    "Change the marked binding under Shortcuts.",
                 )
                 .into()
             }
@@ -1010,10 +852,14 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
             current: None,
             record: None,
             buttons: Vec::new(),
-            focus: 0,
+            focus: 1,
             notice,
             devices: (None, None),
-            metrics: String::new(),
+            metrics: Default::default(),
+            page: 20,
+            hover: None,
+            keyboard: false,
+            logo,
             scale,
             demo,
         })
@@ -1032,6 +878,10 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
     APP.with(|s| {
         s.borrow_mut().take();
     });
+    DestroyWindow(layer);
+    DestroyWindow(main);
+    DestroyIcon(small);
+    DestroyIcon(logo);
     Ok(())
 }
 fn main() {
@@ -1090,7 +940,7 @@ mod integration {
         let coords = |x: isize, y: isize| x | (y << 16);
         UpdateWindow(main);
         assert!(IsWindowVisible(main) != 0);
-        let click_translate = |button: usize| {
+        let click_main = |button: usize| {
             UpdateWindow(main);
             let r = APP.with(|slot| {
                 let a = slot.borrow();
@@ -1112,7 +962,28 @@ mod integration {
                 ),
             );
         };
-        click_translate(1);
+        // Exercise navigation and controls without changing saved settings.
+        click_main(21);
+        click_main(14);
+        APP.with(|slot| assert_eq!(slot.borrow().as_ref().unwrap().record, Some(2)));
+        SendMessageW(main, WM_KEYDOWN, 27, 0);
+        click_main(22);
+        for id in [32, 33, 36, 31] {
+            click_main(id);
+        }
+        APP.with(|slot| {
+            let a = slot.borrow();
+            let a = a.as_ref().unwrap();
+            assert_eq!(a.page, 22);
+            assert_eq!(a.cfg.lang, 1);
+            assert!(!a.cfg.ocr && a.cfg.mt && a.record.is_none());
+        });
+        click_main(34);
+        click_main(20);
+        UpdateWindow(main);
+        SendMessageW(main, WM_KEYDOWN, 9, 0);
+        APP.with(|slot| assert!(slot.borrow().as_ref().unwrap().keyboard));
+        click_main(1);
         assert!(IsWindowVisible(layer) != 0 && IsWindowVisible(main) == 0);
         SendMessageW(layer, WM_LBUTTONDOWN, 1, coords(740, 348));
         SendMessageW(layer, WM_MOUSEMOVE, 1, coords(20, 18));
@@ -1133,7 +1004,7 @@ mod integration {
         assert!(IsWindowVisible(main) == 0 && IsWindowVisible(layer) == 0);
         SendMessageW(main, DO, 11, 0);
         assert!(IsWindowVisible(main) != 0);
-        click_translate(0);
+        click_main(0);
         assert!(IsWindowVisible(main) == 0 && IsWindowVisible(layer) != 0);
         SendMessageW(layer, WM_KEYDOWN, 27, 0);
         SendMessageW(main, DO, 11, 0);
@@ -1148,7 +1019,7 @@ mod integration {
             })
         };
         let before = ticket();
-        click_translate(13);
+        click_main(13);
         assert!(IsWindowVisible(main) == 0 && IsWindowVisible(layer) != 0);
         SendMessageW(layer, WM_LBUTTONDOWN, 1, coords(20, 18));
         SendMessageW(layer, WM_MOUSEMOVE, 1, coords(740, 348));
@@ -1277,6 +1148,7 @@ mod integration {
                 inbox.recv_timeout(Duration::from_secs(6)),
                 Ok(Update::Devices(None, None))
             ));
+            let logo = brand::icon(38);
             let mut app = App {
                 main: null_mut(),
                 layer: null_mut(),
@@ -1286,16 +1158,45 @@ mod integration {
                 current: None,
                 record: None,
                 buttons: vec![],
-                focus: 0,
+                focus: 1,
                 notice: String::new(),
                 devices: (a, b),
-                metrics: String::new(),
+                metrics: Default::default(),
+                page: 20,
+                hover: None,
+                keyboard: false,
+                logo,
                 scale: 1.,
                 demo: true,
             };
-            let buf = Image::new(660, 698).unwrap();
+            let buf = Image::new(ui::W, ui::H).unwrap();
             app.draw(buf.dc);
-            assert_eq!(app.buttons.len(), 14);
+            assert_eq!(app.buttons.len(), 9);
+            for scale in [0.8, 1., 1.25, 1.5, 2.] {
+                app.scale = scale;
+                let bounds = scaled(rect(0, 0, ui::W, ui::H), scale);
+                let canvas = Image::new(bounds.right, bounds.bottom).unwrap();
+                for page in 20..=22 {
+                    app.page = page;
+                    app.draw(canvas.dc);
+                    for (i, (r, id)) in app.buttons.iter().enumerate() {
+                        assert!(
+                            r.left >= 0
+                                && r.top >= 0
+                                && r.right <= canvas.w
+                                && r.bottom <= canvas.h
+                        );
+                        assert!(app.buttons[..i].iter().all(|(other, j)| id != j
+                            && (r.left >= other.right
+                                || r.right <= other.left
+                                || r.top >= other.bottom
+                                || r.bottom <= other.top)));
+                    }
+                }
+            }
+            app.page = 20;
+            app.scale = 1.;
+            app.draw(buf.dc);
             let frame = Image::new(850, 530).unwrap();
             o.paint(frame.dc, true);
             if let Some(dir) = std::env::var_os("GLOSIDE_SAMPLE_OUTPUT") {
@@ -1303,7 +1204,24 @@ mod integration {
                 std::fs::create_dir_all(&d).unwrap();
                 std::fs::write(d.join("settings.bmp"), buf.bmp()).unwrap();
                 std::fs::write(d.join("preview.bmp"), frame.bmp()).unwrap();
+                for lang in [1, 2] {
+                    app.cfg.lang = lang;
+                    for page in 20..=22 {
+                        app.page = page;
+                        app.draw(buf.dc);
+                        std::fs::write(d.join(format!("ui-{lang}-{page}.bmp")), buf.bmp()).unwrap();
+                    }
+                }
+                app.cfg.lang = 1;
+                app.page = 20;
+                app.scale = 1.5;
+                app.logo = brand::icon(57);
+                let high = Image::new(ui::W * 3 / 2, ui::H * 3 / 2).unwrap();
+                app.draw(high.dc);
+                std::fs::write(d.join("ui-high.bmp"), high.bmp()).unwrap();
+                DestroyIcon(app.logo);
             }
+            DestroyIcon(logo);
         }
     }
 }

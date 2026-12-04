@@ -34,7 +34,7 @@ pub enum Update {
     Partial(usize, Vec<Line>, usize, Sources),
     Done(usize, Result<Vec<Line>, String>, Timing),
     Devices(Option<bool>, Option<bool>),
-    Metrics(String),
+    Metrics([String; 4]),
 }
 #[derive(Clone)]
 pub struct Service {

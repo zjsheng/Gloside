@@ -2,6 +2,7 @@ use crate::{
     bitmap::*,
     service::{Service, Work},
     settings::Settings,
+    theme::{glyph, rgb, round},
 };
 use windows_sys::Win32::{Foundation::*, Graphics::Gdi::*, UI::WindowsAndMessaging::*};
 
@@ -21,6 +22,8 @@ pub enum Action {
 }
 pub struct Overlay {
     pub screen: Image,
+    pub hover: Option<Action>,
+    pub scale: f32,
     pub selection: Option<RECT>,
     pub anchor: Option<(i32, i32)>,
     pub cursor: (i32, i32),
@@ -71,6 +74,8 @@ impl Overlay {
     pub fn new(screen: Image, area: bool) -> Self {
         Self {
             screen,
+            hover: None,
+            scale: 1.,
             selection: None,
             anchor: None,
             cursor: (0, 0),
@@ -229,7 +234,7 @@ impl Overlay {
         if im.w == r.right - r.left && im.h == r.bottom - r.top {
             return r;
         }
-        let available = (self.screen.h - 108).max(1);
+        let available = (self.screen.h - self.px(110)).max(1);
         let scale = (available as f64 / im.h as f64)
             .min(self.screen.w as f64 / im.w as f64)
             .min(1.);
@@ -242,51 +247,72 @@ impl Overlay {
             h,
         )
     }
+    // Measure the toolbar once in logical units. Painting and hit testing
+    // share these coordinates, including on small or high-DPI displays.
+    fn px(&self, n: i32) -> i32 {
+        let scale = self
+            .scale
+            .clamp(0.8, 3.0)
+            .min(self.screen.w as f32 / 642.)
+            .min(self.screen.h as f32 / 180.);
+        (n as f32 * scale).round() as i32
+    }
     pub fn buttons(&self) -> Vec<(RECT, Action)> {
-        use Action::*;
         let r = self.bounds();
         let items: &[(i32, Action)] = if self.waiting {
-            &[(102, Translate), (82, Cancel), (122, Copy)]
+            &[
+                (111, Action::Translate),
+                (86, Action::Cancel),
+                (145, Action::Copy),
+            ]
         } else if self.translated.is_none() {
-            &[(82, Cancel), (124, Copy)]
+            &[(124, Action::Cancel), (170, Action::Copy)]
         } else {
             &[
-                (86, View(self::View::Original)),
-                (94, View(self::View::Bilingual)),
-                (103, View(self::View::Replacement)),
-                (80, Panel),
-                (76, Cancel),
-                (112, Copy),
+                (89, Action::View(View::Original)),
+                (91, Action::View(View::Bilingual)),
+                (101, Action::View(View::Replacement)),
+                (98, Action::Panel),
+                (83, Action::Cancel),
+                (146, Action::Copy),
             ]
         };
-        let full: i32 = items.iter().map(|x| x.0).sum();
-        let w = full.min((self.screen.w - 28).max(1));
-        let left = (r.right - w - 8).clamp(8, (self.screen.w - w - 8).max(8));
-        let y = if r.bottom + 100 <= self.screen.h {
-            r.bottom + 48
-        } else if r.top >= 100 {
-            r.top - 60
+        let p = |n| self.px(n);
+        let width = p(items.iter().map(|x| x.0).sum());
+        let left =
+            (r.right - width - p(9)).clamp(p(12), (self.screen.w - width - p(12)).max(p(12)));
+        let y = if r.bottom + p(106) <= self.screen.h {
+            r.bottom + p(50)
+        } else if r.top >= p(106) {
+            r.top - p(61)
         } else {
-            (self.screen.h - 56).max(0)
+            (self.screen.h - p(61)).max(p(40))
         };
-        let mut sum = 0;
+        let mut offset = 0;
         items
             .iter()
-            .map(|&(size, act)| {
-                let x = left + sum * w / full;
-                sum += size;
-                (rect(x, y, left + sum * w / full - x, 42), act)
+            .map(|&(size, action)| {
+                let x = left + p(offset);
+                offset += size;
+                (rect(x, y, left + p(offset) - x, p(42)), action)
             })
             .collect()
     }
+    unsafe fn surface(&self, dc: HDC, r: RECT) {
+        let p = |n| self.px(n);
+        let shadow = rect(r.left, r.top + p(2), r.right - r.left, r.bottom - r.top);
+        round(dc, shadow, p(14), rgb(0xbac6d7), rgb(0xbac6d7));
+        round(dc, r, p(14), rgb(0xffffff), rgb(0xd5deeb));
+    }
     unsafe fn toolbar(&self, dc: HDC, zh: bool) {
+        let p = |n| self.px(n);
         let btn = self.buttons();
         let x = btn[0].0.left;
-        let w = btn.last().unwrap().0.right - x;
         let y = btn[0].0.top;
-        fill(dc, rect(x - 7, y - 39, w + 14, 88), 0x00382a1f);
-        fill(dc, rect(x, y - 2, w, 1), 0x00594736);
-        let summary = if self.waiting && self.ticket == 0 {
+        let w = btn.last().unwrap().0.right - x;
+        self.surface(dc, rect(x - p(9), y - p(40), w + 2 * p(9), p(91)));
+        let manual = self.waiting && self.ticket == 0;
+        let summary = if manual {
             format!(
                 "{}   ·   {}",
                 self.status,
@@ -295,7 +321,7 @@ impl Overlay {
         } else if self.view == View::Replacement {
             if self.unreplaced > 0 {
                 format!(
-                    "{} {} · {}",
+                    "{} {}   ·   {}",
                     self.unreplaced,
                     text(zh, "处保留原文", "unchanged"),
                     text(zh, "按 P 查看译文", "P for translations")
@@ -303,36 +329,95 @@ impl Overlay {
             } else {
                 text(
                     zh,
-                    "已替换截图中的文字 · 按住空格查看原图",
-                    "Text replaced in screenshot · Hold Space for original",
+                    "已替换截图中的文字   ·   按住空格查看原图",
+                    "Text replaced in screenshot   ·   Hold Space for original",
                 )
                 .into()
             }
         } else if self.view == View::Original && self.translated.is_some() && !self.partial {
             text(
                 zh,
-                "原始截图 · 按 Tab 切换视图",
-                "Original capture · Tab switches views",
+                "原始截图   ·   按 Tab 切换视图",
+                "Original capture   ·   Tab switches views",
             )
             .into()
         } else {
             self.status.clone()
         };
+        let done = self.translated.is_some() && !self.partial;
+        let warn = (self.waiting && !manual)
+            || (self.view == View::Replacement && self.unreplaced > 0)
+            || (self.view == View::Bilingual && self.omitted > 0);
+        let color = rgb(if warn {
+            0xab580e
+        } else if done {
+            0x13795e
+        } else {
+            0x2858db
+        });
+        let soft = rgb(if warn {
+            0xfff3df
+        } else if done {
+            0xe4f6f0
+        } else {
+            0xeaf0ff
+        });
+        let badge = rect(x + p(6), y - p(30), p(20), p(20));
+        round(dc, badge, p(10), soft, soft);
+        if warn || done || manual {
+            glyph(
+                dc,
+                badge,
+                if warn {
+                    0xe946
+                } else if manual {
+                    0xe722
+                } else {
+                    0xe73e
+                },
+                p(12),
+                color,
+            );
+        } else {
+            round(
+                dc,
+                rect(x + p(12), y - p(24), p(8), p(8)),
+                p(4),
+                color,
+                color,
+            );
+        }
         label(
             dc,
-            rect(x + 6, y - 38, w - 12, 35),
+            rect(x + p(34), y - p(39), w - p(42), p(38)),
             &summary,
-            14,
-            0x00efe0cc,
+            p(14),
+            rgb(if warn { 0x98540c } else { 0x54677e }),
             false,
         );
+        if self.translated.is_some() {
+            round(
+                dc,
+                rect(x, y, btn[2].0.right - x, p(42)),
+                p(10),
+                rgb(0xf1f4f9),
+                rgb(0xf1f4f9),
+            );
+            fill(
+                dc,
+                rect(btn[3].0.right, y + p(11), p(1).max(1), p(20)),
+                rgb(0xdbe3ef),
+            );
+        }
         for (r, action) in btn {
-            let active = action == Action::View(self.view) || action == Action::Panel && self.panel;
+            let active =
+                action == Action::View(self.view) || (action == Action::Panel && self.panel);
             let disabled = self.partial
                 && (action == Action::View(View::Replacement)
-                    || action == Action::Copy && self.view != View::Original);
+                    || (action == Action::Copy && self.view != View::Original));
             let primary = action == Action::Translate
                 || (action == Action::Copy && !self.waiting && !disabled);
+            let hover = self.hover == Some(action) && !disabled;
             let name = match action {
                 Action::View(View::Original) => text(zh, "原文", "Original"),
                 Action::View(View::Bilingual) => text(zh, "双语", "Bilingual"),
@@ -346,38 +431,248 @@ impl Overlay {
                 }
                 Action::Copy => text(zh, "复制图片", "Copy image"),
             };
-            let mut boxr = rect(r.left + 2, y + 2, r.right - r.left - 4, 38);
-            if active || primary {
-                fill(dc, boxr, if primary { 0x00d35d1b } else { 0x00ffe8d1 });
+            let mut body = rect(
+                r.left + p(3),
+                r.top + p(3),
+                r.right - r.left - 2 * p(3),
+                p(36),
+            );
+            let bg = if primary {
+                Some(if hover { 0x1c44b8 } else { 0x2858db })
+            } else if active {
+                Some(0xffffff)
+            } else if hover {
+                Some(0xeaf0ff)
+            } else if disabled || action == Action::Copy {
+                Some(0xf1f4f9)
+            } else {
+                None
+            };
+            if let Some(bg) = bg {
+                round(
+                    dc,
+                    body,
+                    p(8),
+                    rgb(bg),
+                    rgb(if active { 0xc6d5f5 } else { bg }),
+                );
             }
-            let f = font(
-                dc,
-                if w < 480 && self.translated.is_some() {
-                    13
-                } else {
-                    15
-                },
-                active || primary,
-            );
+            let ink = rgb(if disabled {
+                0x738299
+            } else if primary {
+                0xffffff
+            } else if active || hover {
+                0x214fc7
+            } else {
+                0x253852
+            });
+            let px = p(if zh { 15 } else { 14 });
+            let old = font(dc, px, active || primary);
             SetBkMode(dc, TRANSPARENT as i32);
-            SetTextColor(
-                dc,
-                if disabled {
-                    0x00b5a899
-                } else if active {
-                    0x0071390f
-                } else {
-                    0xffffff
-                },
-            );
+            SetTextColor(dc, ink);
+            let value = wide(name);
+            let icon = match action {
+                Action::Copy if !disabled => Some(0xe8c8),
+                Action::Panel => Some(0xe8fd),
+                _ => None,
+            };
+            if let Some(code) = icon {
+                let mut size: SIZE = std::mem::zeroed();
+                GetTextExtentPoint32W(dc, value.as_ptr(), value.len() as i32 - 1, &mut size);
+                let margin = (body.right - body.left - size.cx - p(23)) / 2;
+                if margin >= p(3) {
+                    glyph(
+                        dc,
+                        rect(body.left + margin, body.top, p(16), body.bottom - body.top),
+                        code,
+                        p(15),
+                        ink,
+                    );
+                    body.left += p(23);
+                }
+            }
             DrawTextW(
                 dc,
-                wide(name).as_ptr(),
+                value.as_ptr(),
                 -1,
-                &mut boxr,
-                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX,
+                &mut body,
+                DT_CENTER | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
             );
-            unfont(dc, f);
+            unfont(dc, old);
+        }
+    }
+    unsafe fn guide(&self, dc: HDC, zh: bool, area: Option<RECT>) {
+        let p = |n| self.px(n);
+        let (w, h) = (self.screen.w, self.screen.h);
+        if let Some(r) = area {
+            // Keep the dimensions outside the selection whenever space permits.
+            let width = p(160);
+            let left = r.left.clamp(p(5), (w - width - p(5)).max(p(5)));
+            let top = if r.top >= p(44) {
+                r.top - p(41)
+            } else {
+                (r.bottom + p(8)).min(h - p(38))
+            };
+            let mut badge = rect(left, top, width, p(32));
+            round(dc, badge, p(8), rgb(0x17243a), rgb(0x17243a));
+            let msg = format!("{} × {} px", r.right - r.left, r.bottom - r.top);
+            let old = font(dc, p(14), true);
+            SetBkMode(dc, TRANSPARENT as i32);
+            SetTextColor(dc, rgb(0xffffff));
+            DrawTextW(
+                dc,
+                wide(&msg).as_ptr(),
+                -1,
+                &mut badge,
+                DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            );
+            unfont(dc, old);
+            return;
+        }
+        let message = if self.manual {
+            text(
+                zh,
+                "拖动截图，松开后可选择翻译",
+                "Drag to capture, then choose Translate",
+            )
+        } else {
+            text(
+                zh,
+                "拖动框选需要翻译的区域",
+                "Drag to select a region to translate",
+            )
+        };
+        let width = p(if zh { 360 } else { 446 });
+        let x = (w - width) / 2;
+        let y = p(24);
+        self.surface(dc, rect(x, y, width, p(54)));
+        round(
+            dc,
+            rect(x + p(11), y + p(11), p(32), p(32)),
+            p(9),
+            rgb(0xeaf0ff),
+            rgb(0xeaf0ff),
+        );
+        glyph(
+            dc,
+            rect(x + p(11), y + p(11), p(32), p(32)),
+            0xe722,
+            p(18),
+            rgb(0x2858db),
+        );
+        label(
+            dc,
+            rect(x + p(54), y, width - p(153), p(54)),
+            message,
+            p(15),
+            rgb(0x17243a),
+            true,
+        );
+        let k = x + width - p(90);
+        round(
+            dc,
+            rect(k, y + p(15), p(37), p(24)),
+            p(5),
+            rgb(0xf5f8fc),
+            rgb(0xd9e2ed),
+        );
+        label(
+            dc,
+            rect(k + p(7), y, p(34), p(54)),
+            "Esc",
+            p(13),
+            rgb(0x54677e),
+            true,
+        );
+        label(
+            dc,
+            rect(k + p(44), y, p(44), p(54)),
+            text(zh, "取消", "Exit"),
+            p(13),
+            rgb(0x54677e),
+            false,
+        );
+    }
+    unsafe fn comparison(&self, dc: HDC, zh: bool) {
+        let p = |n| self.px(n);
+        let (w, h) = (self.screen.w, self.screen.h);
+        let area = self.bounds();
+        let left = area.left;
+        let right = w - area.right;
+        let pw = p(502).min(w - p(32));
+        let x = if left >= right { p(16) } else { w - p(16) - pw };
+        let flags = DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
+        let mut rows = Vec::new();
+        let mut y = p(80);
+        let text_width = pw - p(48);
+        for (_, source, translation) in self.lines.iter().skip(self.offset) {
+            let mut next = y;
+            let mut pair = Vec::with_capacity(2);
+            for (s, px, bold, ink) in [
+                (source, 15, false, 0x54677e),
+                (translation, 17, true, 0x17243a),
+            ] {
+                let old = font(dc, p(px), bold);
+                let val = wide(s);
+                let mut bounds = rect(0, 0, text_width, 0);
+                let height = DrawTextW(dc, val.as_ptr(), -1, &mut bounds, flags | DT_CALCRECT);
+                unfont(dc, old);
+                pair.push((
+                    val,
+                    rect(x + p(24), next, text_width, height),
+                    p(px),
+                    bold,
+                    rgb(ink),
+                ));
+                next += height + p(6);
+            }
+            if next > h - p(119) && !rows.is_empty() {
+                break;
+            }
+            rows.extend(pair);
+            y = next + p(20);
+        }
+        self.surface(dc, rect(x, p(16), pw, y - p(20)));
+        let middle = rect(x + p(18), p(16), p(20), p(48));
+        glyph(dc, middle, 0xe8fd, p(18), rgb(0x2858db));
+        label(
+            dc,
+            rect(x + p(48), p(16), p(164), p(48)),
+            text(zh, "双语对照", "Bilingual view"),
+            p(17),
+            rgb(0x17243a),
+            true,
+        );
+        let meta = format!(
+            "{}   ·   {} / {}",
+            text(zh, "滚轮浏览", "Scroll"),
+            self.offset + 1,
+            self.lines.len()
+        );
+        let mut right = rect(x + pw - p(236), p(16), p(216), p(48));
+        let old = font(dc, p(13), false);
+        SetTextColor(dc, rgb(0x54677e));
+        SetBkMode(dc, TRANSPARENT as i32);
+        DrawTextW(
+            dc,
+            wide(&meta).as_ptr(),
+            -1,
+            &mut right,
+            DT_RIGHT | DT_SINGLELINE | DT_VCENTER,
+        );
+        unfont(dc, old);
+        for (i, (val, mut bounds, size, bold, color)) in rows.into_iter().enumerate() {
+            if i % 2 == 0 {
+                fill(
+                    dc,
+                    rect(x + p(19), bounds.top - p(14), pw - p(38), p(1).max(1)),
+                    rgb(0xe4eaf3),
+                );
+            }
+            let old = font(dc, size, bold);
+            SetTextColor(dc, color);
+            DrawTextW(dc, val.as_ptr(), -1, &mut bounds, flags);
+            unfont(dc, old);
         }
     }
     pub unsafe fn paint(&self, dc: HDC, zh: bool) {
@@ -391,15 +686,14 @@ impl Overlay {
             .selection
             .or_else(|| self.anchor.map(|a| pick(a, self.cursor, w, h)));
         if self.area {
-            let mut blend = BLENDFUNCTION {
+            let blend = BLENDFUNCTION {
                 BlendOp: 0,
                 BlendFlags: 0,
-                SourceConstantAlpha: 102,
+                SourceConstantAlpha: 112,
                 AlphaFormat: 0,
             };
             if let Ok(shade) = Image::new(1, 1) {
-                fill(shade.dc, rect(0, 0, 1, 1), 0x00331f0b);
-                blend.SourceConstantAlpha = 112;
+                fill(shade.dc, rect(0, 0, 1, 1), rgb(0x12203a));
                 GdiAlphaBlend(dc, 0, 0, w, h, shade.dc, 0, 0, 1, 1, blend);
             }
             if let Some(r) = r.filter(|_| self.translated.is_none()) {
@@ -414,31 +708,25 @@ impl Overlay {
                     r.top,
                     SRCCOPY,
                 );
-                let pen = CreateSolidBrush(0x00ff9633);
-                FrameRect(dc, &r, pen);
+                let pen = CreateSolidBrush(rgb(0x3870f6));
+                let pad = self.px(2).max(1);
+                for d in 1..=pad {
+                    FrameRect(
+                        dc,
+                        &rect(
+                            r.left - d,
+                            r.top - d,
+                            r.right - r.left + 2 * d,
+                            r.bottom - r.top + 2 * d,
+                        ),
+                        pen,
+                    );
+                }
                 DeleteObject(pen);
             }
         }
         if self.selection.is_none() {
-            let m = if let Some(r) = r {
-                format!("{} × {} px", r.right - r.left, r.bottom - r.top)
-            } else if self.manual {
-                text(
-                    zh,
-                    "拖动框选截图 · 松开后点击翻译",
-                    "Drag to capture · Click Translate when ready",
-                )
-                .into()
-            } else {
-                text(
-                    zh,
-                    "拖动框选翻译区域   ·   Esc 取消",
-                    "Drag to translate   ·   Esc to cancel",
-                )
-                .to_string()
-            };
-            fill(dc, rect(w / 2 - 200, 22, 400, 46), 0x00452a15);
-            label(dc, rect(w / 2 - 176, 22, 364, 46), &m, 17, 0xffffff, true);
+            self.guide(dc, zh, r);
             return;
         }
         if let Some(sheet) = &self.translated {
@@ -467,60 +755,8 @@ impl Overlay {
                 StretchBlt(dc, left, dest.top, rw, rh, src, sx, sy, sw, sh, SRCCOPY);
             }
         }
-        let x = self.buttons()[0].0.left;
         if self.panel && self.view != View::Original {
-            let pw = (w - 32).min(540);
-            let px = if x > w / 2 { 16 } else { w - pw - 16 };
-            let flags = DT_WORDBREAK | DT_NOPREFIX | DT_EDITCONTROL;
-            let mut rows = Vec::new();
-            let mut y = 58;
-            for (_, src, tr) in self.lines.iter().skip(self.offset) {
-                let mut pair = Vec::new();
-                let mut next = y;
-                for (s, px_size, bold, color) in
-                    [(src, 15, false, 0x00645342), (tr, 17, true, 0x00a54d0a)]
-                {
-                    let old = font(dc, px_size, bold);
-                    let val = wide(s);
-                    let mut bounds = rect(px + 14, next, pw - 28, 0);
-                    let height = DrawTextW(dc, val.as_ptr(), -1, &mut bounds, flags | DT_CALCRECT);
-                    unfont(dc, old);
-                    pair.push((
-                        val,
-                        rect(px + 14, next, pw - 28, height),
-                        px_size,
-                        bold,
-                        color,
-                    ));
-                    next += height + 5;
-                }
-                if next > h - 105 && !rows.is_empty() {
-                    break;
-                }
-                rows.extend(pair);
-                y = next + 11;
-            }
-            fill(dc, rect(px, 12, pw, y - 12), 0x00fcf8f3);
-            label(
-                dc,
-                rect(px + 12, 12, pw - 24, 40),
-                &format!(
-                    "{}   {} / {}",
-                    text(zh, "双语对照   ·   滚轮翻页", "Bilingual view   ·   Scroll"),
-                    self.offset + 1,
-                    self.lines.len()
-                ),
-                16,
-                0x00994c12,
-                true,
-            );
-            SetBkMode(dc, TRANSPARENT as i32);
-            for (val, mut bounds, size, bold, color) in rows {
-                let old = font(dc, size, bold);
-                SetTextColor(dc, color);
-                DrawTextW(dc, val.as_ptr(), -1, &mut bounds, flags);
-                unfont(dc, old);
-            }
+            self.comparison(dc, zh);
         }
         self.toolbar(dc, zh);
     }
@@ -528,6 +764,31 @@ impl Overlay {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn toolbar_fits_across_scales_and_edges() {
+        unsafe {
+            for (w, h, scale) in [(800, 600, 1.5), (1920, 1080, 1.25), (2560, 1440, 2.)] {
+                let mut o = Overlay::new(Image::new(w, h).unwrap(), true);
+                o.scale = scale;
+                for (x, y) in [(0, 0), (w - 100, h - 60)] {
+                    o.selection = Some(rect(x, y, 100, 60));
+                    for mode in 0..3 {
+                        o.waiting = mode == 0;
+                        o.translated = if mode == 2 {
+                            Some(Image::new(100, 60).unwrap())
+                        } else {
+                            None
+                        };
+                        let buttons = o.buttons();
+                        assert!(buttons.windows(2).all(|r| r[0].0.right <= r[1].0.left));
+                        for (r, _) in buttons {
+                            assert!(r.left >= 0 && r.right <= w && r.top >= 0 && r.bottom <= h);
+                        }
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn reverse_clamped_selection() {
         let r = pick((300, 250), (-20, -5), 200, 100);

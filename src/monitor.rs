@@ -175,7 +175,7 @@ impl Monitor {
             times: HashMap::new(),
         }
     }
-    pub fn sample(&mut self, pids: &[u32]) -> String {
+    pub fn sample(&mut self, pids: &[u32]) -> [String; 4] {
         let mut ids = vec![std::process::id()];
         for &pid in pids {
             if pid != 0 && !ids.contains(&pid) {
@@ -226,6 +226,6 @@ impl Monitor {
                 }
             }
         }
-        format!("CPU {cpu}   RAM {ram}   GPU {gpu}   VRAM {vram}")
+        [cpu, ram, gpu, vram]
     }
 }

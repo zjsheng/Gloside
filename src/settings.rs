@@ -151,7 +151,7 @@ pub unsafe fn tray(hwnd: HWND, op: u32) {
     n.uID = 1;
     n.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
     n.uCallbackMessage = WM_APP + 6;
-    n.hIcon = LoadIconW(std::ptr::null_mut(), IDI_APPLICATION);
+    n.hIcon = SendMessageW(hwnd, WM_GETICON, ICON_SMALL as _, 0) as HICON;
     let title = wide("Gloside");
     n.szTip[..title.len()].copy_from_slice(&title);
     Shell_NotifyIconW(op, &n);

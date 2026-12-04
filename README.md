@@ -12,6 +12,8 @@
 
 Use **1** for Original, **2** for Bilingual and **3** for Replace, or cycle with **Tab**. **Enter** copies the selected image. **Esc** cancels without changing the clipboard. Replacement changes only the screenshot. A tightly cropped paragraph can add a reading area below the original in the bilingual image.
 
+Click the language bar on **Translate** to swap languages. Live usage covers Gloside and its workers. Sampling pauses when you leave this page or hide the window. Use **Shortcuts** to change bindings and **Preferences** to select OCR and translation devices, idle unloading and caching.
+
 ![Gloside translating a generated sample on Windows](docs/preview.png)
 
 ## Try the preview
