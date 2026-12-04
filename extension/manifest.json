@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "Gloside for Chrome",
+  "version": "0.1.0",
+  "description": "Translate English and Simplified Chinese web text side by side using Gloside on your PC.",
+  "permissions": ["activeTab", "scripting", "nativeMessaging"],
+  "background": { "service_worker": "worker.js" },
+  "action": { "default_title": "Gloside · Translate this page / 翻译此页" }
+}

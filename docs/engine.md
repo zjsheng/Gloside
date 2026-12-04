@@ -1,0 +1,39 @@
+# Local inference for Windows x64
+
+This developer setup uses separately acquired model files and native binaries. Python 3.11+ with PyYAML is needed for the staging helper only. The app and workers run without Python. Review each provider’s license before use or distribution.
+
+## Prepare the source directory
+
+Download the following pinned files into a folder outside the repository. Use the actual model file contents, not Git LFS pointer files.
+
+| Path relative to your download folder | Source |
+| --- | --- |
+| `small_det/inference.onnx` | [PP-OCRv6 Small detection](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/tree/28fe5895c24fd108c19eb3e8479f4ab385fbfc62) |
+| `small_rec/inference.onnx` and `small_rec/inference.yml` | [PP-OCRv6 Small recognition](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/tree/b8f84f0b80c529de40b4fbb3544b84fa7233a513) |
+| `Hy-MT2-1.8B-Q4_K_M.gguf` | [Tencent Hy-MT2 1.8B GGUF](https://huggingface.co/tencent/Hy-MT2-1.8B-GGUF/tree/6c541cd9ceb0f6ae60efb2c29fb597a498203db1) |
+| `llama-b12948-bin-win-vulkan-x64.zip` | [llama.cpp b12948, Vulkan x64](https://github.com/ggml-org/llama.cpp/releases/download/b12948/llama-b12948-bin-win-vulkan-x64.zip) |
+| `onnxruntime/` | [onnxruntime-directml 1.24.4, Windows x64 CPython 3.13 wheel](https://pypi.org/project/onnxruntime-directml/1.24.4/#files) |
+
+Extract the wheel as a ZIP into the download folder. Keep the inner `onnxruntime` directory with its original `capi` subdirectory and notices. The helper reads these files directly. Leave the llama.cpp ZIP intact.
+
+Run from the repository root in PowerShell, replacing the download directory if necessary.
+
+```powershell
+$files = Join-Path $HOME 'Downloads\gloside-assets'
+python tools/install-local.py --ocr "$files" --ort "$files\onnxruntime" `
+  --gguf "$files\Hy-MT2-1.8B-Q4_K_M.gguf" `
+  --llama "$files\llama-b12948-bin-win-vulkan-x64.zip"
+cargo build --release --bins
+```
+
+The [local staging helper](../tools/install-local.py) verifies SHA-256 digests, extracts the recognition alphabet from the pinned YAML and places the files under `%LOCALAPPDATA%\Gloside`. Existing files with different hashes stop the installation. To test a separate runtime, set `GLOSIDE_HOME` to an absolute directory before staging and launching. Keep both executables together in the build output directory.
+
+## Runtime behavior
+
+The Rust controller pipes length-prefixed uncompressed BMP bytes to `gloside-ocr.exe`. The worker returns one JSON array of rectangles and recognized strings per frame. The controller sends recognized text to the bundled-by-user llama.cpp server over loopback using an ephemeral local port and a per-process random authorization value. The command line contains no source text. Worker output is not logged by the controller. No result cache is maintained, and llama.cpp prompt reuse is disabled.
+
+Each model loads on first use. An initialization failure on the requested GPU triggers a local CPU retry for that worker. The current GPU selection targets the first Vulkan device for translation. A device change restarts only its worker on the next request. Releasing the engine terminates both workers. Windows job objects also cover an unexpected controller exit after assignment.
+
+A translation batch contains up to six blocks and 1100 source bytes. The engine splits a batch when the returned line count is wrong. It rejects incomplete responses and oversized single blocks. Equal line counts do not guarantee semantic correctness. Keep original text visible for review.
+
+The upstream model repositories mark these artifacts as Apache-2.0. The helper derives `chars.txt` by concatenating the recognition YAML character list in order. Keep upstream notices and explain this transformation when redistributing derived files. Consult [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/b12948/LICENSE), the accompanying LLVM OpenMP notices, [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/v1.24.4/LICENSE) and [Microsoft DirectML terms](https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4/License) separately. Local staging does not grant permission to publish a standalone runtime archive.

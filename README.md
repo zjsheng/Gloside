@@ -2,11 +2,24 @@
 
 [简体中文](README.zh-CN.md) · [Model choice](#model-choice) · [Hardware results](#hardware-results) · [Verification](#verification) · [Window tracking and caching experiments](benchmarks/window/window.md) · [Chinese to English and delivery tests](benchmarks/round7/README.md) · [Apache-2.0](LICENSE)
 
-**Independent project in technical validation.** The first release targets English ↔ Simplified Chinese. The Windows design includes customizable full-screen and region shortcuts, plus a choice of copying the original or bilingual screenshot. Chrome will place translations next to or below each paragraph. Local translation is the default design, with Microsoft Translator available by explicit choice. These findings come from prototypes. No installer is available yet.
+**Windows developer preview · 0.1.0-alpha.1** Translate English ↔ Simplified Chinese on your PC. Press **Ctrl+Alt+F8** for the monitor under your pointer or **Ctrl+Alt+F9** to drag a region. Both shortcuts are customizable. Press **Tab** to switch between original and bilingual views, **Enter** to copy the chosen image, or **Esc** to cancel without changing the clipboard.
 
-**Translation caching is off by default.** You can enable it under Preferences → Translation & Privacy. Gloside then keeps source text and translations in local memory to speed up repeat translations. Turning caching off or quitting the app clears these entries. Using Microsoft Translator still sends source text to Microsoft.
+![Gloside translating a generated sample on Windows](docs/preview.png)
 
-The first release will use a lightweight installer on GitHub Releases. Choose offline model downloads, bring your own Microsoft key or skip setup. Follow the Windows display language or select Simplified Chinese or English independently of the translation direction. Third-party models and runtimes retain their own terms.
+## Try the preview
+
+On Windows x64, install Rust with the MSVC toolchain and [prepare the local models and runtimes](docs/engine.md). From the repository root, run the commands below. Keep both executables together.
+
+```powershell
+cargo build --locked --release
+.\target\release\gloside.exe
+```
+
+Add `--demo` to try a generated sample. Choose CPU or GPU separately for OCR and translation. The interface follows Windows or uses English or Simplified Chinese. **Translation caching is off by default.** Enabling it keeps source text and translations in memory until cleared by disabling it or quitting.
+
+[Chrome extension setup](extension/README.md) · [Tests and known limits](docs/testing.md)
+
+This source preview uses local inference. A lightweight installer on GitHub Releases, optional downloads, Microsoft Translator with your own key and continuous window translation are planned. The research below records earlier prototype measurements. Third-party assets retain their own licenses.
 
 ## Architecture decisions
 
