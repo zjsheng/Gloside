@@ -67,7 +67,6 @@ fn worker_job(child: &Child) -> Result<OwnedHandle> {
 struct Worker {
     child: Child,
     _job: OwnedHandle,
-    preferred: bool,
     gpu: bool,
 }
 
@@ -85,12 +84,11 @@ impl Worker {
         Ok(Self {
             child,
             _job: job,
-            preferred: gpu,
             gpu,
         })
     }
-    fn reusable(&mut self, gpu: bool) -> bool {
-        self.preferred == gpu && matches!(self.child.try_wait(), Ok(None))
+    fn alive(&mut self) -> bool {
+        matches!(self.child.try_wait(), Ok(None))
     }
 }
 
@@ -292,7 +290,7 @@ impl Translator {
             key,
         };
         let start = Instant::now();
-        while start.elapsed() < DEADLINE && t.worker.reusable(gpu) {
+        while start.elapsed() < DEADLINE && t.worker.alive() {
             if t.http("GET", "/health", "", Duration::from_secs(1)).is_ok() {
                 return Ok(t);
             }
@@ -365,17 +363,70 @@ impl Translator {
     }
 }
 
+// One schedule per model. Only an incoming job may start a worker.
+#[derive(Default)]
+struct GpuRetry {
+    next: Option<Instant>,
+    failures: u8,
+}
+
+impl GpuRetry {
+    fn failed(&mut self) {
+        const DELAYS: [u64; 5] = [30, 60, 120, 240, 300];
+        let delay = DELAYS[usize::from(self.failures).min(DELAYS.len() - 1)];
+        self.failures = self.failures.saturating_add(1);
+        self.next = Some(Instant::now() + Duration::from_secs(delay));
+    }
+
+    fn ensure<T>(
+        &mut self,
+        slot: &mut Option<T>,
+        prefer_gpu: bool,
+        device: impl FnOnce(&mut T) -> Option<bool>,
+        mut start: impl FnMut(bool) -> Result<T>,
+    ) -> Result<()> {
+        let running = slot.as_mut().and_then(device);
+        if running.is_none() || !prefer_gpu && running == Some(true) {
+            *slot = None;
+        }
+        if !prefer_gpu || running == Some(true) {
+            *self = Self::default();
+        } else if self.next.is_none_or(|at| Instant::now() >= at) {
+            // Keep the current CPU process until the new one has reported ready.
+            match start(true) {
+                Ok(gpu) => {
+                    *slot = Some(gpu);
+                    *self = Self::default();
+                }
+                Err(_) => {
+                    self.failed();
+                }
+            }
+        }
+        if slot.is_none() {
+            *slot = Some(start(false)?);
+        }
+        Ok(())
+    }
+}
+
 #[derive(Default)]
 pub struct Engine {
     ocr: Option<Ocr>,
     mt: Option<Translator>,
+    ocr_retry: GpuRetry,
+    mt_retry: GpuRetry,
 }
 
 impl Engine {
     pub fn new() -> Self {
         Self::default()
     }
+    // Manual unload permits a fresh GPU attempt on the next request.
     pub fn release(&mut self) {
+        *self = Self::default();
+    }
+    pub fn release_idle(&mut self) {
         self.ocr = None;
         self.mt = None;
     }
@@ -402,19 +453,33 @@ impl Engine {
         if !base.is_absolute() {
             return Err("Local model directory unavailable.".into());
         }
-        if !self.ocr.as_mut().is_some_and(|o| o.worker.reusable(gpu)) {
-            self.ocr = None;
-            let mut o = Ocr::start(&base, gpu).or_else(|e| {
-                if gpu {
-                    Ocr::start(&base, false)
-                } else {
-                    Err(e)
+        let mut first = None;
+        self.ocr_retry.ensure(
+            &mut self.ocr,
+            gpu,
+            |o| o.worker.alive().then_some(o.worker.gpu),
+            |use_gpu| {
+                let mut o = Ocr::start(&base, use_gpu)?;
+                // Drivers can accept device creation but fail on the first dispatch.
+                // Don't discard a working CPU process until real inference succeeds.
+                if use_gpu {
+                    first = Some(o.request(bmp)?);
                 }
-            })?;
-            o.worker.preferred = gpu;
-            self.ocr = Some(o);
+                Ok(o)
+            },
+        )?;
+        if let Some(blocks) = first {
+            return Ok(blocks);
         }
-        let result = self.ocr.as_mut().unwrap().request(bmp);
+        let worker = self.ocr.as_mut().unwrap();
+        let mut result = worker.request(bmp);
+        if result.is_err() && worker.worker.gpu {
+            self.ocr_retry.failed();
+            self.ocr = None;
+            let mut cpu = Ocr::start(&base, false)?;
+            result = cpu.request(bmp);
+            self.ocr = Some(cpu);
+        }
         if result.is_err() {
             self.ocr = None;
         }
@@ -426,19 +491,12 @@ impl Engine {
         if !base.is_absolute() {
             return Err("Local model directory unavailable.".into());
         }
-        if !self.mt.as_mut().is_some_and(|t| t.worker.reusable(gpu)) {
-            self.mt = None;
-            let mut t = Translator::start(&base, gpu).or_else(|e| {
-                if gpu {
-                    Translator::start(&base, false)
-                } else {
-                    Err(e)
-                }
-            })?;
-            t.worker.preferred = gpu;
-            self.mt = Some(t);
-        }
-        Ok(())
+        self.mt_retry.ensure(
+            &mut self.mt,
+            gpu,
+            |t| t.worker.alive().then_some(t.worker.gpu),
+            |gpu| Translator::start(&base, gpu),
+        )
     }
 
     // Overlap the two independent cold starts. Cached translations must
@@ -457,21 +515,40 @@ impl Engine {
                 .map(|v| (v, start.elapsed().as_millis()));
         }
         thread::scope(|scope| {
+            let mut mt = Engine {
+                mt_retry: std::mem::take(&mut self.mt_retry),
+                ..Engine::default()
+            };
             let loading = scope.spawn(move || {
-                let mut mt = Engine::new();
-                mt.ensure_translation(mt_gpu)?;
-                Ok(mt.mt)
+                let loaded = mt.ensure_translation(mt_gpu);
+                (mt, loaded)
             });
             let result = self.recognize_bytes(bmp, ocr_gpu);
             let ocr_ms = start.elapsed().as_millis();
-            let loaded: Result<Option<Translator>> =
-                loading.join().map_err(|_| "Translation worker failed")?;
+            let (mt, loaded) = loading.join().map_err(|_| "Translation worker failed")?;
+            self.mt_retry = mt.mt_retry;
             let blocks = result?;
             if !blocks.is_empty() {
-                self.mt = loaded?;
+                loaded?;
+                self.mt = mt.mt;
             }
             Ok((blocks, ocr_ms))
         })
+    }
+    fn translate_batch(&mut self, lines: &[String], english: bool) -> Result<Vec<String>> {
+        let mt = self.mt.as_mut().unwrap();
+        let reply = mt.batch(lines, english);
+        // Only retry a stopped GPU worker. A translation format error by itself
+        // does not indicate device loss.
+        if reply.is_err() && mt.worker.gpu && !mt.worker.alive() {
+            self.mt_retry.failed();
+            self.mt = None;
+            let cpu = Translator::start(&home(), false)?;
+            let reply = cpu.batch(lines, english);
+            self.mt = Some(cpu);
+            return reply;
+        }
+        reply
     }
     pub fn translate(
         &mut self,
@@ -492,14 +569,14 @@ impl Engine {
                 return Err("Empty or oversized text block.".into());
             }
             if batch.len() == 6 || bytes + s.len() > 1100 {
-                out.extend(self.mt.as_ref().unwrap().batch(&batch, to_english)?);
+                out.extend(self.translate_batch(&batch, to_english)?);
                 batch.clear();
                 bytes = 0;
             }
             bytes += s.len();
             batch.push(s);
         }
-        out.extend(self.mt.as_ref().unwrap().batch(&batch, to_english)?);
+        out.extend(self.translate_batch(&batch, to_english)?);
         Ok(out)
     }
 }
@@ -507,6 +584,107 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn failed_retry_preserves_cpu_until_gpu_is_ready() {
+        let mut retry = GpuRetry::default();
+        let mut slot = None;
+        let mut attempts = vec![];
+        let mut fail = |gpu| {
+            attempts.push(gpu);
+            if gpu {
+                Err("GPU unavailable".into())
+            } else {
+                Ok(false)
+            }
+        };
+        let device = |g: &mut bool| Some(*g);
+        retry.ensure(&mut slot, true, device, &mut fail).unwrap();
+        assert_eq!(slot, Some(false));
+        retry
+            .ensure(&mut slot, true, device, |_| panic!("early retry"))
+            .unwrap();
+        retry.next = Some(Instant::now());
+        retry.ensure(&mut slot, true, device, &mut fail).unwrap();
+        assert_eq!(attempts, [true, false, true]);
+        assert_eq!(slot, Some(false));
+        assert_eq!(retry.failures, 2);
+        retry.next = Some(Instant::now());
+        retry.ensure(&mut slot, true, device, Ok).unwrap();
+        assert_eq!(slot, Some(true));
+        assert!(retry.next.is_none());
+        assert_eq!(retry.failures, 0);
+        retry
+            .ensure(&mut slot, true, device, |_| panic!("restarted healthy GPU"))
+            .unwrap();
+    }
+
+    #[test]
+    fn explicit_cpu_skips_gpu_and_cancels_retry() {
+        let mut retry = GpuRetry::default();
+        let mut slot = Some(true);
+        let device = |g: &mut bool| Some(*g);
+        retry
+            .ensure(&mut slot, false, device, |gpu| {
+                assert!(!gpu);
+                Ok(gpu)
+            })
+            .unwrap();
+        assert_eq!(slot, Some(false));
+        retry
+            .ensure(&mut slot, true, device, |_| Err("failed".into()))
+            .unwrap();
+        assert!(retry.next.is_some());
+        retry
+            .ensure(&mut slot, false, device, |_| {
+                panic!("CPU was already running")
+            })
+            .unwrap();
+        assert!(retry.next.is_none());
+        retry.ensure(&mut slot, true, device, Ok).unwrap();
+        assert_eq!(slot, Some(true));
+    }
+
+    #[test]
+    fn independent_schedules_survive_idle_but_not_manual_unload() {
+        let mut engine = Engine::new();
+        let mut slot = None;
+        let device = |g: &mut bool| Some(*g);
+        for delay in [30, 60, 120, 240, 300, 300] {
+            engine.ocr_retry.next = Some(Instant::now());
+            let before = Instant::now();
+            engine
+                .ocr_retry
+                .ensure(&mut slot, true, device, |gpu| {
+                    if gpu {
+                        Err("failed".into())
+                    } else {
+                        Ok(false)
+                    }
+                })
+                .unwrap();
+            let at = engine.ocr_retry.next.unwrap();
+            assert!(at >= before + Duration::from_secs(delay));
+            assert!(at <= Instant::now() + Duration::from_secs(delay));
+        }
+        engine.release_idle();
+        assert!(engine.mt_retry.next.is_none());
+        slot = None;
+        engine
+            .ocr_retry
+            .ensure(&mut slot, true, device, |gpu| {
+                assert!(!gpu);
+                Ok(false)
+            })
+            .unwrap();
+        assert_eq!(slot, Some(false));
+        engine.release();
+        engine
+            .ocr_retry
+            .ensure(&mut slot, true, device, Ok)
+            .unwrap();
+        assert_eq!(slot, Some(true));
+    }
+
     #[test]
     fn validate_ocr() {
         assert_eq!(

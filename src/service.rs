@@ -115,7 +115,8 @@ impl Service {
                 };
                 match job {
                     Err(RecvTimeoutError::Disconnected) => break,
-                    Err(RecvTimeoutError::Timeout) | Ok(Work::Release) => engine.release(),
+                    Err(RecvTimeoutError::Timeout) => engine.release_idle(),
+                    Ok(Work::Release) => engine.release(),
                     Ok(Work::Browser(lines, en, epoch, reply)) => {
                         let _ = reply.send({
                             let g = gpu.load(Ordering::Relaxed);

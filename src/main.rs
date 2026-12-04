@@ -295,6 +295,14 @@ impl App {
         );
         let msg = if !self.notice.is_empty() {
             self.notice.as_str()
+        } else if (self.cfg.ocr && self.devices.0 == Some(false))
+            || (self.cfg.mt && self.devices.1 == Some(false))
+        {
+            t(
+                zh,
+                "正在使用 CPU 回退。后续任务自动重试 GPU，立即释放可重置等待。",
+                "CPU fallback. Future jobs retry GPU automatically. Unload to retry sooner.",
+            )
         } else if !ready {
             t(
                 zh,

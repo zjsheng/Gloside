@@ -30,9 +30,13 @@ The [local staging helper](../tools/install-local.py) verifies SHA-256 digests, 
 
 ## Runtime behavior
 
-The Rust controller pipes length-prefixed uncompressed BMP bytes to `gloside-ocr.exe`. The worker returns one JSON array of rectangles and recognized strings per frame. The controller sends recognized text to the bundled-by-user llama.cpp server over loopback using an ephemeral local port and a per-process random authorization value. The command line contains no source text. Worker output is not logged by the controller. No result cache is maintained, and llama.cpp prompt reuse is disabled.
+The Rust controller pipes length-prefixed uncompressed BMP bytes to `gloside-ocr.exe`. The worker returns one JSON array of rectangles and recognized strings per frame. The controller sends recognized text to the bundled-by-user llama.cpp server over loopback using an ephemeral local port and a per-process random authorization value. The command line contains no source text. Worker output is not logged by the controller. The optional result cache is off by default and stays in memory when enabled. The llama.cpp server disables prompt reuse.
 
-Each model loads on first use. An initialization failure on the requested GPU triggers a local CPU retry for that worker. The current GPU selection targets the first Vulkan device for translation. A device change restarts only its worker on the next request. Releasing the engine terminates both workers. Windows job objects also cover an unexpected controller exit after assignment.
+On a cold screen capture with caching off, OCR and translation can start together. A GPU initialization failure falls back to the CPU for that worker. OCR and translation retry independently after 30, 60, 120, 240 and then 300 seconds. Only a new request for that model triggers a retry. The CPU worker stays available while its replacement starts, so a retry can temporarily increase memory use and latency. Automatic idle unload preserves the delay. **Unload models** resets it for the next request. An explicit CPU choice disables GPU retries for that model.
+
+选择 GPU 优先时，识别与翻译会分别处理初始化失败。回退到 CPU 后，等待时间从 30 秒依次增加到 60、120、240 秒，最长 300 秒。只有对应模型收到新任务时才会重试。重试期间保留 CPU 进程，内存占用和本次延迟可能暂时增加。空闲自动释放保留等待时间，点击「立即释放」可让下次请求立即重试。手动选择 CPU 时不再尝试 GPU。
+
+The current GPU selection targets the first Vulkan device for translation. A device change restarts only its worker on the next request. Releasing the engine terminates both workers. Windows job objects also cover an unexpected controller exit after assignment.
 
 A translation batch contains up to six blocks and 1100 source bytes. The engine splits a batch when the returned line count is wrong. It rejects incomplete responses and oversized single blocks. Equal line counts do not guarantee semantic correctness. Keep original text visible for review.
 
