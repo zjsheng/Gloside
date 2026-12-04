@@ -39,7 +39,6 @@ struct App {
     service: Service,
     inbox: Receiver<Update>,
     current: Option<Overlay>,
-    was_visible: bool,
     record: Option<usize>,
     buttons: Vec<(RECT, usize)>,
     focus: usize,
@@ -346,9 +345,7 @@ impl App {
         self.current = None;
         ReleaseCapture();
         ShowWindow(self.layer, SW_HIDE);
-        if self.was_visible {
-            show(self.main)
-        }
+        // Stay in the tray after closing the preview. Only an explicit user action reopens settings.
     }
     unsafe fn begin(&mut self, area: bool) {
         if self.current.is_some() {
@@ -356,7 +353,14 @@ impl App {
             return;
         }
         self.record = None;
-        self.was_visible = IsWindowVisible(self.main) != 0 && IsIconic(self.main) == 0;
+        // Suppress the hide animation before taking a snapshot. DwmFlush alone
+        // can return while an animation still shows the old window.
+        #[link(name = "dwmapi")]
+        extern "system" {
+            fn DwmSetWindowAttribute(hwnd: HWND, attr: u32, value: *const i32, size: u32) -> i32;
+        }
+        const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
+        DwmSetWindowAttribute(self.main, DWMWA_TRANSITIONS_FORCEDISABLED, &1, 4);
         ShowWindow(self.main, SW_HIDE);
         let mut r = overlay::monitor();
         let screen = if self.demo {
@@ -577,10 +581,11 @@ impl App {
             service::READY => {
                 while let Ok(u) = self.inbox.try_recv() {
                     match u {
-                        Update::Partial(id, lines, total) => {
+                        Update::Partial(id, lines, total, sources) => {
                             if let Some(o) = self.current.as_mut().filter(|o| o.ticket == id) {
                                 let zh = self.cfg.zh();
                                 let n = lines.len();
+                                o.sources = sources;
                                 o.finish(Ok(lines), zh);
                                 o.partial = true;
                                 o.status =
@@ -591,6 +596,7 @@ impl App {
                         Update::Done(id, r, timing) => {
                             if let Some(o) = &mut self.current {
                                 if o.ticket == id {
+                                    o.sources = timing.sources;
                                     o.finish(r, self.cfg.zh());
                                     if o.translated.is_some() {
                                         let fallback =
@@ -956,7 +962,6 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
             service,
             inbox,
             current: None,
-            was_visible: false,
             record: None,
             buttons: Vec::new(),
             focus: 0,
@@ -1039,8 +1044,30 @@ mod integration {
         let coords = |x: isize, y: isize| x | (y << 16);
         UpdateWindow(main);
         assert!(IsWindowVisible(main) != 0);
-        SendMessageW(main, DO, 1, 0);
-        assert!(IsWindowVisible(layer) != 0);
+        let click_translate = |button: usize| {
+            UpdateWindow(main);
+            let r = APP.with(|slot| {
+                let a = slot.borrow();
+                a.as_ref()
+                    .unwrap()
+                    .buttons
+                    .iter()
+                    .find(|(_, id)| *id == button)
+                    .unwrap()
+                    .0
+            });
+            SendMessageW(
+                main,
+                WM_LBUTTONDOWN,
+                1,
+                coords(
+                    ((r.left + r.right) / 2) as isize,
+                    ((r.top + r.bottom) / 2) as isize,
+                ),
+            );
+        };
+        click_translate(1);
+        assert!(IsWindowVisible(layer) != 0 && IsWindowVisible(main) == 0);
         SendMessageW(layer, WM_LBUTTONDOWN, 1, coords(740, 348));
         SendMessageW(layer, WM_MOUSEMOVE, 1, coords(20, 18));
         SendMessageW(layer, WM_LBUTTONUP, 0, coords(20, 18));
@@ -1057,8 +1084,11 @@ mod integration {
             assert_eq!([r.left, r.top, r.right, r.bottom], [20, 18, 740, 348]);
         });
         SendMessageW(layer, WM_KEYDOWN, 27, 0);
-        assert!(IsWindowVisible(main) != 0 && IsWindowVisible(layer) == 0);
-        SendMessageW(main, DO, 0, 0);
+        assert!(IsWindowVisible(main) == 0 && IsWindowVisible(layer) == 0);
+        SendMessageW(main, DO, 11, 0);
+        assert!(IsWindowVisible(main) != 0);
+        click_translate(0);
+        assert!(IsWindowVisible(main) == 0 && IsWindowVisible(layer) != 0);
         let until = std::time::Instant::now() + Duration::from_secs(90);
         let mut msg: MSG = zeroed();
         loop {
@@ -1093,6 +1123,8 @@ mod integration {
         });
         SendMessageW(layer, WM_KEYDOWN, 27, 0);
         assert_eq!(seq, GetClipboardSequenceNumber());
+        assert!(IsWindowVisible(main) == 0 && IsWindowVisible(layer) == 0);
+        SendMessageW(main, DO, 11, 0);
         assert!(IsWindowVisible(main) != 0);
         SendMessageW(main, DO, 10, 0);
     }
@@ -1140,7 +1172,6 @@ mod integration {
                 service,
                 inbox,
                 current: None,
-                was_visible: false,
                 record: None,
                 buttons: vec![],
                 focus: 0,

@@ -213,6 +213,10 @@ fn session_key() -> Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
+// One Vulkan worker shares the model across bounded screen translation requests.
+// Each slot retains the same context limit as the serial CPU worker.
+pub const GPU_SLOTS: usize = 4;
+const SLOT_CONTEXT: usize = 2048;
 struct Translator {
     worker: Worker,
     addr: SocketAddr,
@@ -241,6 +245,9 @@ impl Translator {
             thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 8))
         }
         .to_string();
+        let slots = if gpu { GPU_SLOTS } else { 1 };
+        let context = (slots * SLOT_CONTEXT).to_string();
+        let slots = slots.to_string();
         c.current_dir(&dir)
             .env("LLAMA_API_KEY", &key)
             .stdin(Stdio::null())
@@ -257,9 +264,9 @@ impl Translator {
                 "-tb",
                 &threads,
                 "-np",
-                "1",
+                &slots,
                 "-c",
-                "2048",
+                &context,
                 "--poll",
                 "0",
                 "--cache-ram",
@@ -560,30 +567,79 @@ impl Engine {
             return Ok(Vec::new());
         }
         self.ensure_translation(gpu)?;
+        let batches = split_batches(lines)?;
         let mut out = Vec::with_capacity(lines.len());
-        let mut batch = Vec::new();
-        let mut bytes = 0;
-        for line in lines {
-            let s = line.replace(['\r', '\n'], " ");
-            if s.trim().is_empty() || s.len() > 1100 {
-                return Err("Empty or oversized text block.".into());
+        for group in batches.chunks(GPU_SLOTS) {
+            let mt = self.mt.as_ref().unwrap();
+            if group.len() > 1 && mt.worker.gpu {
+                // Join in input order. HTTP completions may arrive out of order.
+                let result = thread::scope(|scope| {
+                    let jobs: Vec<_> = group
+                        .iter()
+                        .map(|batch| scope.spawn(move || mt.batch(batch, to_english)))
+                        .collect();
+                    jobs.into_iter()
+                        .map(|job| job.join().map_err(|_| "Translation thread failed")?)
+                        .collect::<Result<Vec<_>>>()
+                });
+                match result {
+                    Ok(rows) => {
+                        out.extend(rows.into_iter().flatten());
+                        continue;
+                    }
+                    Err(err) if self.mt.as_mut().unwrap().worker.alive() => return Err(err),
+                    Err(_) => {
+                        self.mt_retry.failed();
+                        self.mt = None;
+                        self.mt = Some(Translator::start(&home(), false)?);
+                    }
+                }
             }
-            if batch.len() == 6 || bytes + s.len() > 1100 {
-                out.extend(self.translate_batch(&batch, to_english)?);
-                batch.clear();
-                bytes = 0;
+            for batch in group {
+                out.extend(self.translate_batch(batch, to_english)?);
             }
-            bytes += s.len();
-            batch.push(s);
         }
-        out.extend(self.translate_batch(&batch, to_english)?);
         Ok(out)
     }
+}
+
+fn split_batches(lines: &[String]) -> Result<Vec<Vec<String>>> {
+    let mut groups = Vec::new();
+    let mut batch = Vec::new();
+    let mut bytes = 0;
+    for line in lines {
+        let s = line.replace(['\r', '\n'], " ");
+        if s.trim().is_empty() || s.len() > 1100 {
+            return Err("Empty or oversized text block.".into());
+        }
+        if batch.len() == 6 || bytes + s.len() > 1100 {
+            groups.push(std::mem::take(&mut batch));
+            bytes = 0;
+        }
+        bytes += s.len();
+        batch.push(s);
+    }
+    if !batch.is_empty() {
+        groups.push(batch);
+    }
+    Ok(groups)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn batches_preserve_order_and_byte_limits() {
+        let mut lines: Vec<String> = (0..96).map(|i| format!("Item {i}")).collect();
+        lines[7] = "字".repeat(365);
+        let batches = split_batches(&lines).unwrap();
+        assert!(batches.iter().all(|b| !b.is_empty()
+            && b.len() <= 6
+            && b.iter().map(String::len).sum::<usize>() <= 1100));
+        assert_eq!(batches.into_iter().flatten().collect::<Vec<_>>(), lines);
+        assert!(split_batches(&["字".repeat(367)]).is_err());
+    }
+
     #[test]
     fn failed_retry_preserves_cpu_until_gpu_is_ready() {
         let mut retry = GpuRetry::default();

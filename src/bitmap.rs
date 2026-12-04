@@ -199,53 +199,272 @@ fn overlaps(a: RECT, b: RECT) -> bool {
     a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 }
 pub type Line = ([i32; 4], String, String);
-/// Never draw across a recognized source. Overflow is handled by a separate view.
+/// Original OCR bounds include untranslated text and results still in flight.
+/// Keep them reserved while rendering a partial preview, too.
 pub unsafe fn annotate(im: &Image, lines: &[Line]) -> Vec<usize> {
-    let mut used: Vec<RECT> = lines
-        .iter()
-        .map(|([x, y, r, b], _, _)| rect(x - 2, y - 2, r - x + 4, b - y + 4))
-        .collect();
-    let mut overflow = vec![];
-    for (i, ([x, y, r, b], _, s)) in lines.iter().enumerate() {
-        let px = ((b - y) * 3 / 4).clamp(14, 26);
-        let old = font(im.dc, px, true);
-        let t = wide(s);
-        let mut sz: SIZE = zeroed();
-        GetTextExtentPoint32W(im.dc, t.as_ptr(), t.len() as i32 - 1, &mut sz);
+    annotate_with_sources(im, lines, &[])
+}
+pub unsafe fn annotate_with_sources(
+    im: &Image,
+    lines: &[Line],
+    sources: &[[i32; 4]],
+) -> Vec<usize> {
+    let mut missing = Vec::new();
+    for (i, slot) in layout(im, lines, sources).into_iter().enumerate() {
+        let Some(tag) = slot else {
+            missing.push(i);
+            continue;
+        };
+        fill(im.dc, tag.bounds, 0x00fff1de);
+        let old = font(im.dc, tag.px, true);
+        SetTextColor(im.dc, 0x0094470b);
+        SetBkMode(im.dc, TRANSPARENT as i32);
+        let mut content = tag.content();
+        DrawTextW(
+            im.dc,
+            wide(&lines[i].2).as_ptr(),
+            -1,
+            &mut content,
+            tag.flags,
+        );
         unfont(im.dc, old);
-        let w = sz.cx + 14;
-        let h = sz.cy + 6;
-        let spots = [
-            rect(r + 6, (*y).max(0), w, h),
-            rect(*x, b + 4, w, h),
-            rect(x - w - 5, *y, w, h),
-        ];
-        if let Some(slot) = spots.into_iter().find(|a| {
-            a.left >= 0
-                && a.top >= 0
-                && a.right <= im.w
-                && a.bottom <= im.h
-                && !used.iter().any(|u| overlaps(*a, *u))
-        }) {
-            fill(im.dc, slot, 0x00fff1de);
-            label(
-                im.dc,
-                rect(slot.left + 6, slot.top, w - 10, h),
-                s,
-                px,
-                0x0094470b,
-                true,
-            );
-            used.push(slot);
-        } else {
-            overflow.push(i)
+    }
+    missing
+}
+struct Tag {
+    bounds: RECT,
+    px: i32,
+    flags: u32,
+}
+impl Tag {
+    fn content(&self) -> RECT {
+        let mut r = self.bounds;
+        r.left += 4;
+        r.right -= 4;
+        r.top += 1;
+        r.bottom -= 1;
+        r
+    }
+}
+fn reserved([x, y, r, b]: [i32; 4]) -> RECT {
+    rect(x - 1, y - 1, r - x + 2, b - y + 2)
+}
+unsafe fn layout(im: &Image, lines: &[Line], sources: &[[i32; 4]]) -> Vec<Option<Tag>> {
+    let mut used: Vec<_> = sources.iter().copied().map(reserved).collect();
+    // Support callers without a full OCR snapshot.
+    if sources.is_empty() {
+        used.extend(lines.iter().map(|line| reserved(line.0)));
+    }
+    lines
+        .iter()
+        .map(|(src, _, s)| {
+            let tag = place(im, *src, s, &used)?;
+            used.push(tag.bounds);
+            Some(tag)
+        })
+        .collect()
+}
+unsafe fn place(im: &Image, src: [i32; 4], s: &str, used: &[RECT]) -> Option<Tag> {
+    let t = wide(s);
+    let preferred = ((src[3] - src[1]) * 3 / 4).clamp(14, 26);
+    let sizes = [
+        preferred,
+        (preferred - 2).max(12),
+        (preferred * 3 / 4).max(12),
+    ];
+    // Avoid taking the previous column's space just to keep a larger font.
+    // Try a compact single line first, then wrap near the source. Only then
+    // consider the opposite side of the source.
+    for phase in 0..3 {
+        for (i, px) in sizes.into_iter().enumerate() {
+            if i > 0 && px == sizes[i - 1] {
+                continue;
+            }
+            let old = font(im.dc, px, true);
+            let result = measure_and_place(im, src, &t, used, px, phase);
+            unfont(im.dc, old);
+            if result.is_some() {
+                return result;
+            }
         }
     }
-    overflow
+    None
 }
+unsafe fn measure_and_place(
+    im: &Image,
+    src: [i32; 4],
+    t: &[u16],
+    used: &[RECT],
+    px: i32,
+    phase: u8,
+) -> Option<Tag> {
+    let [x, y, r, b] = src;
+    let mut size: SIZE = zeroed();
+    if GetTextExtentPoint32W(im.dc, t.as_ptr(), t.len() as i32 - 1, &mut size) == 0 || size.cx == 0
+    {
+        return None;
+    }
+    // Resetting a label to the far edge of an unrelated column would make
+    // the match ambiguous, so only search directly adjacent to its source.
+    let find = |width: i32, height: i32, flags: u32| {
+        let w = width + 8;
+        let h = height + 2;
+        if w > im.w || h > im.h {
+            return None;
+        }
+        let row = ((y + b - h) / 2).clamp(0, im.h - h);
+        let col = x.clamp(0, im.w - w);
+        let end = (r - w).clamp(0, im.w - w);
+        let middle = ((x + r - w) / 2).clamp(0, im.w - w);
+        let top = y.clamp(0, im.h - h);
+        let bottom = (b - h).clamp(0, im.h - h);
+        let under = b + 2;
+        let above = y - h - 2;
+        let right = r + 4;
+        let left = x - w - 4;
+        let points = [
+            (right, row),
+            (col, under),
+            (left, row),
+            (col, above),
+            (right, top),
+            (right, bottom),
+            (middle, under),
+            (end, under),
+            (left, top),
+            (left, bottom),
+            (middle, above),
+            (end, above),
+            (r + 1, row),
+            (x - w - 1, row),
+            (col, b + 1),
+            (col, y - h - 1),
+        ];
+        points.into_iter().find_map(|(a, c)| {
+            if phase < 2 && (a + w <= x || c + h <= y) {
+                return None;
+            }
+            let bounds = rect(a, c, w, h);
+            (a >= 0
+                && c >= 0
+                && bounds.right <= im.w
+                && bounds.bottom <= im.h
+                && !used.iter().any(|u| overlaps(bounds, *u)))
+            .then_some(Tag { bounds, px, flags })
+        })
+    };
+    if let Some(single) = find(
+        size.cx + 2,
+        size.cy,
+        DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER,
+    ) {
+        return Some(single);
+    }
+    if phase == 0 {
+        return None;
+    }
+    // Measure wrapped text with the same font, width and flags used to draw it.
+    // GDI can expand a long unbreakable word beyond the requested width.
+    let flags = DT_NOPREFIX | DT_WORDBREAK;
+    for rows in [2, 3] {
+        let width = (size.cx / rows + px).min(im.w - 8);
+        if width < px * 2 || width >= size.cx {
+            continue;
+        }
+        let mut extent = rect(0, 0, width, 0);
+        let height = DrawTextW(im.dc, t.as_ptr(), -1, &mut extent, flags | DT_CALCRECT);
+        if height <= 0 || height > size.cy * 3 || extent.right > width {
+            continue;
+        }
+        if let Some(tag) = find(width, height, flags) {
+            return Some(tag);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn dense_ui() -> Vec<Line> {
+        let labels = [
+            ("Connection settings", "连接设置", 148),
+            ("Account information", "账户信息", 161),
+            ("Change default language", "更改默认语言", 193),
+            ("Enable dark mode", "启用深色模式", 143),
+            ("Check for updates", "检查更新", 145),
+            ("Restore default settings", "恢复默认设置", 189),
+            ("Automatic downloads", "自动下载", 173),
+            ("Show desktop notifications", "显示桌面通知", 208),
+        ];
+        (0..96)
+            .map(|i| {
+                let (src, tr, w) = labels[i as usize % labels.len()];
+                let x = 12 + (i % 6) * 266;
+                let y = 8 + (i / 6) * 44;
+                ([x, y, x + w, y + 19], src.into(), tr.into())
+            })
+            .collect()
+    }
+    #[test]
+    fn dense_avoids_all_sources_and_neighbors() {
+        unsafe {
+            let im = Image::new(1596, 704).unwrap();
+            let lines = dense_ui();
+            let all: Vec<_> = lines.iter().map(|l| l.0).collect();
+            for count in [6, 96] {
+                let begin = std::time::Instant::now();
+                let tags = layout(&im, &lines[..count], &all);
+                let mut used: Vec<_> = all.iter().copied().map(reserved).collect();
+                let placed = tags.iter().flatten().count();
+                eprintln!("fitted {placed} of {count}, layout {:?}", begin.elapsed());
+                assert!(placed * 100 >= count * 85);
+                for tag in tags.into_iter().flatten() {
+                    let b = tag.bounds;
+                    assert!(b.left >= 0 && b.top >= 0 && b.right <= im.w && b.bottom <= im.h);
+                    assert!(used.iter().all(|r| !overlaps(*r, b)));
+                    used.push(b);
+                }
+            }
+        }
+    }
+    #[test]
+    fn wrap_without_clipping_and_refuse_unbreakable_text() {
+        unsafe {
+            let im = Image::new(130, 100).unwrap();
+            let lines = vec![(
+                [4, 2, 122, 24],
+                "Description".into(),
+                "这是一个需要完整显示的长句子".into(),
+            )];
+            let tags = layout(&im, &lines, &[]);
+            let tag = tags[0].as_ref().unwrap();
+            assert!(tag.flags & DT_WORDBREAK != 0);
+            let old = font(im.dc, tag.px, true);
+            let mut measured = tag.content();
+            let h = DrawTextW(
+                im.dc,
+                wide(&lines[0].2).as_ptr(),
+                -1,
+                &mut measured,
+                tag.flags | DT_CALCRECT,
+            );
+            unfont(im.dc, old);
+            assert!(
+                h > 0
+                    && h <= tag.content().bottom - tag.content().top
+                    && measured.right <= tag.content().right
+            );
+            assert!(annotate(&im, &lines).is_empty());
+            let huge = vec![([1, 2, 100, 28], "Key".into(), "A".repeat(300))];
+            assert_eq!(annotate(&im, &huge), vec![0]);
+            assert_eq!(
+                annotate_with_sources(&im, &lines, &[[0, 0, 130, 100]]),
+                vec![0]
+            );
+        }
+    }
+
     #[test]
     fn capture_boundaries() {
         unsafe {
@@ -259,7 +478,7 @@ mod tests {
                 ([0, 60, 299, 99], "No room".into(), "无空间".into()),
             ];
             let missing = annotate(&im, &lines);
-            assert_eq!(missing, vec![1]);
+            assert!(missing.is_empty());
             assert_ne!(input, im.bmp());
             let before = im.crop(rect(5, 5, 80, 23)).unwrap().bmp();
             assert!(before[54..].chunks(4).all(|v| v[..3] == [255; 3]));

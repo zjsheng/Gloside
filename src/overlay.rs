@@ -14,6 +14,7 @@ pub struct Overlay {
     pub source: bool,
     pub peek: bool,
     pub lines: Vec<Line>,
+    pub sources: crate::service::Sources,
     pub status: String,
     pub partial: bool,
     pub ticket: usize,
@@ -59,6 +60,7 @@ impl Overlay {
             source: true,
             peek: false,
             lines: vec![],
+            sources: Default::default(),
             status: String::new(),
             partial: false,
             ticket: 0,
@@ -94,6 +96,8 @@ impl Overlay {
     }
     pub unsafe fn finish(&mut self, res: Result<Vec<Line>, String>, zh: bool) {
         let keep_source = self.partial && self.source;
+        let panel = self.panel;
+        let offset = self.offset;
         if self.partial {
             self.translated = None;
             self.lines.clear();
@@ -117,15 +121,25 @@ impl Overlay {
             self.status = "Preview unavailable".into();
             return;
         };
-        let other = annotate(&im, &lines);
+        let other = if self.sources.is_empty() {
+            annotate(&im, &lines)
+        } else {
+            annotate_with_sources(&im, &lines, &self.sources)
+        };
         self.omitted = other.len();
-        self.panel = !other.is_empty();
-        self.status = if self.panel {
+        // Avoid covering the original with a panel while results are arriving.
+        self.panel = panel;
+        self.offset = offset.min(lines.len() - 1);
+        self.status = if !other.is_empty() {
             format!(
                 "{} / {}  {}",
                 lines.len() - other.len(),
                 lines.len(),
-                text(zh, "已放入图中 · 对照栏不复制", "in image · panel excluded")
+                text(
+                    zh,
+                    "已放入图中 · 其余按 P 查看，不复制",
+                    "in image · P for extras (not copied)"
+                )
             )
         } else {
             format!("{}  {}", lines.len(), text(zh, "处译文", "translations"))

@@ -22,14 +22,16 @@ pub enum Work {
     Browser(Vec<String>, bool, usize, SyncSender<Reply>),
     Release,
 }
+pub type Sources = Arc<[[i32; 4]]>;
 pub struct Timing {
+    pub sources: Sources,
     pub ocr_ms: u128,
     pub total_ms: u128,
     pub ocr_cpu_fallback: bool,
     pub mt_cpu_fallback: bool,
 }
 pub enum Update {
-    Partial(usize, Vec<Line>, usize),
+    Partial(usize, Vec<Line>, usize, Sources),
     Done(usize, Result<Vec<Line>, String>, Timing),
     Devices(Option<bool>, Option<bool>),
     Metrics(String),
@@ -138,6 +140,7 @@ impl Service {
                         }
                         let started = std::time::Instant::now();
                         let mut ocr_ms = 0;
+                        let mut sources: Sources = Arc::from([]);
                         let g = gpu.load(Ordering::Relaxed);
                         let mut used_mt = false;
                         let result = (|| {
@@ -145,6 +148,7 @@ impl Service {
                                 engine.screen_ocr(&bmp, ocr_gpu, g, !cache.enabled())?;
                             ocr_ms = elapsed;
                             drop(bmp);
+                            sources = blocks.iter().map(|b| b.rect).collect();
                             blocks.retain(|b| crate::filter::should_translate(&b.text, english));
                             blocks.sort_by_key(|b| (b.rect[1], b.rect[0]));
                             let mut translated = Vec::new();
@@ -152,9 +156,14 @@ impl Service {
                             // moving every subsequent line into a different context.
                             let lead = if blocks.len() > 6 { 1 } else { 0 };
                             let first = blocks.len().min(6);
+                            let width = if engine.devices().1 == Some(true) && blocks.len() >= 18 {
+                                6 * crate::engine::GPU_SLOTS
+                            } else {
+                                6
+                            };
                             for batch in [&blocks[..lead], &blocks[lead..first]]
                                 .into_iter()
-                                .chain(blocks[first..].chunks(6))
+                                .chain(blocks[first..].chunks(width))
                                 .filter(|b| !b.is_empty())
                             {
                                 if !valid() {
@@ -178,12 +187,15 @@ impl Service {
                                 );
                                 if valid()
                                     && translated.len() < blocks.len()
-                                    && translated.len() <= 6
+                                    && (translated.len() <= 6
+                                        || (translated.len() - 6) % (6 * crate::engine::GPU_SLOTS)
+                                            == 0)
                                 {
                                     let _ = out.send(Update::Partial(
                                         id,
                                         translated.clone(),
                                         blocks.len(),
+                                        sources.clone(),
                                     ));
                                     if hwnd != 0 {
                                         unsafe {
@@ -200,6 +212,7 @@ impl Service {
                                 id,
                                 result,
                                 Timing {
+                                    sources,
                                     ocr_ms,
                                     total_ms: started.elapsed().as_millis(),
                                     ocr_cpu_fallback: ocr_gpu && a == Some(false),

@@ -32,5 +32,8 @@ With playwright-core available to Node and CHROMIUM_PATH set to a local Chromium
 
 ## Preview limits · 预览版限制
 
+The main window hides before either capture and stays in the system tray when the preview closes. Click the tray icon to reopen it. Press P to see the bilingual list when labels do not fit.
+全屏或框选前主窗口自动隐藏，结束预览后仍留在系统托盘。点击托盘图标可重新打开设置。译文放不下时按 P 查看双语对照栏。
+
 Each capture freezes one monitor. The bilingual clipboard image contains inline labels only. Controls and the overflow list are excluded. Check crowded layouts before copying.
 每次截取单个显示器的静态画面。双语截图只包含画面内的译文标签，工具条和放不下的译文列表不会复制。文字密集时请先预览。

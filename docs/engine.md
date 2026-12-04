@@ -38,6 +38,10 @@ On a cold screen capture with caching off, OCR and translation can start togethe
 
 The current GPU selection targets the first Vulkan device for translation. A device change restarts only its worker on the next request. Releasing the engine terminates both workers. Windows job objects also cover an unexpected controller exit after assignment.
 
-A translation batch contains up to six blocks and 1100 source bytes. The engine splits a batch when the returned line count is wrong. It rejects incomplete responses and oversized single blocks. Equal line counts do not guarantee semantic correctness. Keep original text visible for review.
+A translation batch contains up to six blocks and 1100 source bytes. On dense screens the GPU worker runs up to four batches concurrently, sharing one model. Each slot has a 2048-token context. The extra slots can increase GPU memory use. CPU translation stays serial. The first results appear before the remaining batches, which are assembled in input order.
+
+密集屏幕的 GPU 翻译最多并行处理四批文字，共用一个模型，每批最多六个文字块。并行会增加显存占用，CPU 仍按顺序处理。译文按输入顺序显示。
+
+The engine splits a batch when the returned line count is wrong. It rejects incomplete responses and oversized single blocks. Equal line counts do not guarantee semantic correctness. Keep original text visible for review.
 
 The upstream model repositories mark these artifacts as Apache-2.0. The helper derives `chars.txt` by concatenating the recognition YAML character list in order. Keep upstream notices and explain this transformation when redistributing derived files. Consult [llama.cpp](https://github.com/ggml-org/llama.cpp/blob/b12948/LICENSE), the accompanying LLVM OpenMP notices, [ONNX Runtime](https://github.com/microsoft/onnxruntime/blob/v1.24.4/LICENSE) and [Microsoft DirectML terms](https://www.nuget.org/packages/Microsoft.AI.DirectML/1.15.4/License) separately. Local staging does not grant permission to publish a standalone runtime archive.
