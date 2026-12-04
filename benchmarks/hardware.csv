@@ -1,0 +1,1 @@
+date,commit,os,cpu,threads,ram_GiB,gpu,vram_GiB,driver,power_mode,ocr_model_hash,translation_model_hash,runtime_versions,direction,fixture,ocr_device,translation_device,fallback,run,first_ms,warm_ms,capture_to_render_ms,cpu_pct,gpu_pct,working_set_MiB,dedicated_MiB,idle_seconds,idle_ws_MiB,idle_dedicated_MiB,quality_notes

@@ -1,0 +1,5 @@
+Save changes before closing?
+Keep the original file and save a copy as report_v2.pdf.
+You can reopen the saved file from Recent documents.
+Press Ctrl+S to save or Esc to cancel.
+Discard changes

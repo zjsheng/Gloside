@@ -1,0 +1,13 @@
+scene,direction,width,inline,below,panel,overlap,clipped
+menu,zh-en,352,20,0,0,0,0
+menu,en-zh,352,20,0,0,0,0
+menu,zh-en,560,20,0,0,0,0
+menu,en-zh,560,20,0,0,0,0
+dense,zh-en,352,14,0,6,0,0
+dense,en-zh,352,14,0,6,0,0
+dense,zh-en,560,20,0,0,0,0
+dense,en-zh,560,20,0,0,0,0
+mixed,zh-en,352,13,1,6,0,0
+mixed,en-zh,352,13,1,6,0,0
+mixed,zh-en,560,20,0,0,0,0
+mixed,en-zh,560,20,0,0,0,0

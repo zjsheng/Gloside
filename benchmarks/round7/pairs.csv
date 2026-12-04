@@ -1,0 +1,121 @@
+id,scale,truth,got,exact,nospace
+menu-01,1,文件,文件,True,True
+menu-02,1,编辑,编辑,True,True
+menu-03,1,新建窗口,新建窗口,True,True
+menu-04,1,打开最近的文件,打开最近的文件,True,True
+menu-05,1,另存为,另存为,True,True
+menu-06,1,导出为图片,导出为图片,True,True
+menu-07,1,打印预览,打印预览,True,True
+menu-08,1,撤销重命名,撤销重命名,True,True
+menu-09,1,重新加载,重新加载,True,True
+menu-10,1,查找下一个,查找下一个,True,True
+menu-11,1,复制为纯文本,复制为纯文本,True,True
+menu-12,1,选择全部,选择全部,True,True
+menu-13,1,恢复默认设置,恢复默认设置,True,True
+menu-14,1,检查更新,检查更新,True,True
+menu-15,1,连接到服务器,连接到服务器,True,True
+menu-16,1,删除本地副本,删除本地副本,True,True
+menu-17,1,保留原始文件,保留原始文件,True,True
+menu-18,1,关闭当前选项卡,关闭当前选项卡,True,True
+menu-19,1,取消所有任务,取消所有任务,True,True
+menu-20,1,退出并保存,退出并保存,True,True
+menu-01,2,文件,文件,True,True
+menu-02,2,编辑,编辑,True,True
+menu-03,2,新建窗口,新建窗口,True,True
+menu-04,2,打开最近的文件,打开最近的文件,True,True
+menu-05,2,另存为,另存为,True,True
+menu-06,2,导出为图片,导出为图片,True,True
+menu-07,2,打印预览,打印预览,True,True
+menu-08,2,撤销重命名,撤销重命名,True,True
+menu-09,2,重新加载,重新加载,True,True
+menu-10,2,查找下一个,查找下一个,True,True
+menu-11,2,复制为纯文本,复制为纯文本,True,True
+menu-12,2,选择全部,选择全部,True,True
+menu-13,2,恢复默认设置,恢复默认设置,True,True
+menu-14,2,检查更新,检查更新,True,True
+menu-15,2,连接到服务器,连接到服务器,True,True
+menu-16,2,删除本地副本,删除本地副本,True,True
+menu-17,2,保留原始文件,保留原始文件,True,True
+menu-18,2,关闭当前选项卡,关闭当前选项卡,True,True
+menu-19,2,取消所有任务,取消所有任务,True,True
+menu-20,2,退出并保存,退出并保存,True,True
+dense-01,1,已连接到电源,已连接到电源,True,True
+dense-02,1,正在充电,正在充电,True,True
+dense-03,1,当前电池电量,当前电池电量,True,True
+dense-04,1,仅在低电量时启用,仅在低电量时启用,True,True
+dense-05,1,网络连接失败,网络连接失败,True,True
+dense-06,1,三十秒后重试,三十秒后重试,True,True
+dense-07,1,权限不足,权限不足,True,True
+dense-08,1,需要管理员权限,需要管理员权限,True,True
+dense-09,1,暂停自动同步,暂停自动同步,True,True
+dense-10,1,下载完成后通知我,下载完成后通知我,True,True
+dense-11,1,文件夹只读,文件夹只读,True,True
+dense-12,1,不允许访客访问,不允许访客访问,True,True
+dense-13,1,更改尚未保存,更改尚未保存,True,True
+dense-14,1,关闭前请保存工作,关闭前请保存工作,True,True
+dense-15,1,后台应用已暂停,后台应用已暂停,True,True
+dense-16,1,不再显示此提示,不再显示此提示,True,True
+dense-17,1,允许离线使用,允许离线使用,True,True
+dense-18,1,无法撤销此操作,无法撤销此操作,True,True
+dense-19,1,同步已停止,同步已停止,True,True
+dense-20,1,仅删除本地文件,仅删除本地文件,True,True
+dense-01,2,已连接到电源,已连接到电源,True,True
+dense-02,2,正在充电,正在充电,True,True
+dense-03,2,当前电池电量,当前电池电量,True,True
+dense-04,2,仅在低电量时启用,仅在低电量时启用,True,True
+dense-05,2,网络连接失败,网络连接失败,True,True
+dense-06,2,三十秒后重试,三十秒后重试,True,True
+dense-07,2,权限不足,权限不足,True,True
+dense-08,2,需要管理员权限,需要管理员权限,True,True
+dense-09,2,暂停自动同步,暂停自动同步,True,True
+dense-10,2,下载完成后通知我,下载完成后通知我,True,True
+dense-11,2,文件夹只读,文件夹只读,True,True
+dense-12,2,不允许访客访问,不允许访客访问,True,True
+dense-13,2,更改尚未保存,更改尚未保存,True,True
+dense-14,2,关闭前请保存工作,关闭前请保存工作,True,True
+dense-15,2,后台应用已暂停,后台应用已暂停,True,True
+dense-16,2,不再显示此提示,不再显示此提示,True,True
+dense-17,2,允许离线使用,允许离线使用,True,True
+dense-18,2,无法撤销此操作,无法撤销此操作,True,True
+dense-19,2,同步已停止,同步已停止,True,True
+dense-20,2,仅删除本地文件,仅删除本地文件,True,True
+mixed-01,1,按 Ctrl+O 打开文件,按 Ctrl+O打开文件,False,True
+mixed-02,1,缩放比例 125%,缩放比例125%,False,True
+mixed-03,1,电池电量低于 20%,电池电量低于20%,False,True
+mixed-04,1,温度不得超过 45°C,温度不得超过45℃,False,False
+mixed-05,1,错误代码 0x80070005,错误代码0x80070005,False,True
+mixed-06,1,失败后 30 秒重试,失败后30秒重试,False,True
+mixed-07,1,下载至 D:/Docs,下载至D:/Docs,False,True
+mixed-08,1,另存为 test_v2.pdf,另存为test_v2.pdf,False,True
+mixed-09,1,剩余空间 1.25 GB,剩余空间1.25 GB,False,True
+mixed-10,1,仅在 Wi-Fi 下同步,仅在Wi-Fi下同步,False,True
+mixed-11,1,按 Ctrl+0 重置,按Ctrl+0 重置,False,True
+mixed-12,1,当前版本 v2.10.4,当前版本v2.10.4,False,True
+mixed-13,1,上传限制 512 KB/s,上传限制 512 KB/s,True,True
+mixed-14,1,正在连接 USB 设备,正在连接USB 设备,False,True
+mixed-15,1,电压从 4.20 V 降至 3.85 V,电压从4.20 V降至 3.85 V,False,True
+mixed-16,1,备份完成，保留 7 天,备份完成，保留7天,False,True
+mixed-17,1,今天 09:45 自动重试,今天09:45自动重试,False,True
+mixed-18,1,选择 GPU 或 CPU,选择 GPU或 CPU,False,True
+mixed-19,1,正在更新 Windows,正在更新 Windows,True,True
+mixed-20,1,按 Esc 取消,按 Esc 取消,True,True
+mixed-01,2,按 Ctrl+O 打开文件,按Ctrl+O打开文件,False,True
+mixed-02,2,缩放比例 125%,缩放比例125%,False,True
+mixed-03,2,电池电量低于 20%,电池电量低于20%,False,True
+mixed-04,2,温度不得超过 45°C,温度不得超过45℃,False,False
+mixed-05,2,错误代码 0x80070005,错误代码0x80070005,False,True
+mixed-06,2,失败后 30 秒重试,失败后30秒重试,False,True
+mixed-07,2,下载至 D:/Docs,下载至D:/Docs,False,True
+mixed-08,2,另存为 test_v2.pdf,另存为test_v2.pdf,False,True
+mixed-09,2,剩余空间 1.25 GB,剩余空间1.25 GB,False,True
+mixed-10,2,仅在 Wi-Fi 下同步,仅在Wi-Fi下同步,False,True
+mixed-11,2,按 Ctrl+0 重置,按 Ctrl+0重置,False,True
+mixed-12,2,当前版本 v2.10.4,当前版本v2.10.4,False,True
+mixed-13,2,上传限制 512 KB/s,上传限制512 KB/s,False,True
+mixed-14,2,正在连接 USB 设备,正在连接USB设备,False,True
+mixed-15,2,电压从 4.20 V 降至 3.85 V,电压从4.20V降至3.85V,False,True
+mixed-16,2,备份完成，保留 7 天,备份完成，保留7天,False,True
+mixed-17,2,今天 09:45 自动重试,今天09:45自动重试,False,True
+mixed-18,2,选择 GPU 或 CPU,选择 GPU或 CPU,False,True
+mixed-19,2,正在更新 Windows,正在更新Windows,False,True
+mixed-20,2,按 Esc 取消,按Esc取消,False,True

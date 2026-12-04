@@ -1,0 +1,65 @@
+id,source,output
+1,Enable hardware acceleration when plugged in,[001] 连接时启用硬件加速。
+2,Retry in 30 seconds if the connection fails,[002] 如果连接失败，30秒后自动重试。
+3,Do not turn off your computer during the update.,[003] 更新过程中请勿关闭电脑。
+4,This does not remove files already on your device.,[004] 此操作不会删除设备上已存在的文件。
+5,Never upload screenshots without asking me.,[005] 未经允许，切勿上传截图。
+6,Only delete local copies after the backup finishes.,[006] 仅在所有备份完成后再删除本地副本。
+7,Keep this window open until all files have synced.,[007] 保持此窗口打开，直到所有文件同步完成。
+8,You can undo this change for 10 seconds.,[008] 您可以在10秒内撤销此更改。
+9,You cannot undo this change.,[009] 无法撤销此更改。
+10,Turn off notifications except for priority contacts.,[010] 关闭除紧急联系人外的所有通知。
+11,Auto-save is off. Save manually before closing.,[011] 自动保存已关闭。关闭前请手动保存。
+12,Ask before replacing an existing file.,[012] 替换现有文件前请先询问。
+13,"Remove the shortcut, not the original file.",[013] 需移除快捷方式，而非原始文件。
+14,Your changes will be lost unless you save now.,[014] 除非立即保存，否则您的更改将丢失。
+15,Don't ask me again for this site.,[015] 下次不要请求此功能了。
+16,Retry automatically in 30 seconds.,[016] 30秒后自动重试。
+17,Press Ctrl+Shift+S to save a copy.,[017] 按 Ctrl+Shift+S 保存副本。
+18,Hold Alt and press the Left Arrow key.,[018] 按住 Alt 键，再按左箭头键。
+19,Press Esc twice to exit full screen.,[019] 按两次 Esc 键以退出全屏模式。
+20,Error 0x80070005: Access is denied.,[020] 错误码 0x80070005：访问被拒绝。
+21,Rename draft_v3.docx to draft_v4.docx.,[021] 将 draft_v3.docx 重命名为 draft_v4.docx。
+22,Leave at least 1.5 GB of free space.,[022] 保留至少 1.5 GB 的空闲空间。
+23,Limit uploads to 512 KB/s.,[023] 上传速度限制为 512 KB/s。
+24,Retry 3 times at 15-second intervals.,[024] 间隔 15 秒重试 3 次。
+25,Battery saver turns on below 20%.,[025] 电池保护模式在电量低于 20% 时开启。
+26,The temperature must stay between -10°C and 45°C.,[026] 温度必须保持在 -10°C 到 45°C 之间。
+27,Install version 2.10.4 or later.,[027] 请安装 2.10.4 或更高版本。
+28,"Restart at 09:05 tomorrow, not today.",[028] 明天 09:05 重启，不是今天。
+29,Pause for 1 hour or until you restart.,[029] 暂停 1 小时，或直到你重新启动为止。
+30,Only users with read access can view this link.,[030] 只有具有读取权限的用户才能查看此链接。
+31,This folder is available offline.,[031] 此文件夹可以在离线状态下使用。
+32,This folder is not available offline.,[032] 此文件夹无法在离线状态下使用。
+33,Open,[033] 打开
+34,Close,[034] 关闭
+35,Apply,[035] 应用
+36,Cancel,[036] 取消
+37,On,[037] 开启
+38,Off,[038] 关闭
+39,Allow once,[039] 允许一次
+40,Allow always,[040] 始终允许
+41,仅限本机 · Sync is paused,[041] 仅限本机 · 同步已暂停
+42,Backup completed，保留 7 天,[042] 备份完成，保留 7 天
+43,File name: 工作报告_2026.pdf,[043] 文件名称：工作报告_2026.pdf
+44,Sync failed (错误代码 E102). Try again.,[044] 同步失败（错误代码 E102）。请重新尝试。
+45,Light,[045] 灯光
+46,Charge,[046] 充电
+47,Current,[047] 电量
+48,Free up space,[048] 释放空间
+49,Please retry in 15 seconds if sync fails.,[049] 如果同步失败，请在 15 秒后重新尝试。
+50,Retry automatically after 15 seconds.,[050] 15 秒后自动重新尝试。
+51,Do not retry automatically.,[051] 不要自动重新尝试。
+52,Retry now,[052] 现在重新尝试
+53,The app will retry in 2 minutes.,[053] 应用将在 2 分钟后重新尝试。
+54,Retry in 2 minutes.,[054] 2 分钟后重新尝试。
+55,Unplug the cable before continuing.,[055] 继续操作前请拔掉电缆。
+56,Download only when plugged in.,[056] 仅在连接时下载。
+57,Do not remove the file from this computer.,[057] 不要从这台电脑上移除文件。
+58,Do not remove the file from this computer.,[058] 不要从这台电脑上移除文件。
+59,Turn off automatic updates,[059] 关闭自动更新
+60,Turn on automatic updates,[060] 开启自动更新
+61,Press Ctrl+O to open the file.,[061] 按 Ctrl+O 打开文件。
+62,Press Ctrl+0 to reset zoom.,[062] 按 Ctrl+0 重置缩放比例。
+63,Do not charge below 0°C.,[063] 温度低于 0°C 时不要充电。
+64,Charge only below 80%.,[064] 仅在电量低于 80% 时充电。

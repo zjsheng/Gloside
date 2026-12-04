@@ -1,0 +1,33 @@
+# Local credentials, settings and private diagnostics
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.pfx
+*.p12
+credentials*.json
+secrets*.json
+*.local.json
+*.log
+*.dmp
+/private/
+/logs/
+/screenshots/
+
+# Generated artifacts, models and runtimes
+/target/
+**/target/
+node_modules/
+__pycache__/
+*.pyc
+*.onnx
+*.gguf
+*.safetensors
+*.dll
+*.exe
+*.pdb
+*.msi
+*.zip
+/models/
+/runtimes/
