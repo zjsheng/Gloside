@@ -15,6 +15,7 @@ pub struct Overlay {
     pub peek: bool,
     pub lines: Vec<Line>,
     pub status: String,
+    pub partial: bool,
     pub ticket: usize,
     pub panel: bool,
     pub offset: usize,
@@ -59,6 +60,7 @@ impl Overlay {
             peek: false,
             lines: vec![],
             status: String::new(),
+            partial: false,
             ticket: 0,
             panel: false,
             offset: 0,
@@ -91,6 +93,15 @@ impl Overlay {
         }
     }
     pub unsafe fn finish(&mut self, res: Result<Vec<Line>, String>, zh: bool) {
+        let keep_source = self.partial && self.source;
+        if self.partial {
+            self.translated = None;
+            self.lines.clear();
+            self.panel = false;
+            self.source = true;
+            self.offset = 0;
+        }
+        self.partial = false;
         let lines = match res {
             Err(e) => {
                 self.status = e;
@@ -99,7 +110,7 @@ impl Overlay {
             Ok(v) => v,
         };
         if lines.is_empty() {
-            self.status = text(zh, "没有识别到文字", "No text found").into();
+            self.status = text(zh, "未找到需要翻译的文字", "No text to translate").into();
             return;
         }
         let Ok(im) = self.screen.crop(self.selection.unwrap()) else {
@@ -121,10 +132,13 @@ impl Overlay {
         };
         self.lines = lines;
         self.translated = Some(im);
-        self.source = false;
+        self.source = keep_source;
     }
     pub unsafe fn copy(&self, hw: HWND) -> bool {
         if !self.source {
+            if self.partial {
+                return false;
+            }
             if let Some(im) = &self.translated {
                 return im.copy_to_clipboard(hw);
             }
@@ -265,7 +279,11 @@ impl Overlay {
             },
             text(zh, "对照栏", "Panel"),
             text(zh, "取消", "Cancel"),
-            text(zh, "复制图片", "Copy image"),
+            if self.partial && !self.source {
+                text(zh, "翻译中…", "Working…")
+            } else {
+                text(zh, "复制图片", "Copy image")
+            },
         ]
         .iter()
         .enumerate()

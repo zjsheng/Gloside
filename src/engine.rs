@@ -237,6 +237,12 @@ impl Translator {
             .map_err(|_| "No local port available")?;
         let key = session_key()?;
         let mut c = Command::new(exe);
+        let threads = if gpu {
+            4
+        } else {
+            thread::available_parallelism().map_or(4, |n| (n.get() / 2).clamp(1, 8))
+        }
+        .to_string();
         c.current_dir(&dir)
             .env("LLAMA_API_KEY", &key)
             .stdin(Stdio::null())
@@ -249,9 +255,9 @@ impl Translator {
                 "--port",
                 &addr.port().to_string(),
                 "-t",
-                "4",
+                &threads,
                 "-tb",
-                "4",
+                &threads,
                 "-np",
                 "1",
                 "-c",
@@ -415,15 +421,7 @@ impl Engine {
         result
     }
 
-    pub fn translate(
-        &mut self,
-        lines: &[String],
-        to_english: bool,
-        gpu: bool,
-    ) -> Result<Vec<String>> {
-        if lines.is_empty() {
-            return Ok(Vec::new());
-        }
+    fn ensure_translation(&mut self, gpu: bool) -> Result<()> {
         let base = home();
         if !base.is_absolute() {
             return Err("Local model directory unavailable.".into());
@@ -440,6 +438,51 @@ impl Engine {
             t.worker.preferred = gpu;
             self.mt = Some(t);
         }
+        Ok(())
+    }
+
+    // Overlap the two independent cold starts. Cached translations must
+    // remain usable without launching a translation worker.
+    pub fn screen_ocr(
+        &mut self,
+        bmp: &[u8],
+        ocr_gpu: bool,
+        mt_gpu: bool,
+        preload: bool,
+    ) -> Result<(Vec<Block>, u128)> {
+        let start = Instant::now();
+        if !preload || self.mt.is_some() || self.ocr.is_some() {
+            return self
+                .recognize_bytes(bmp, ocr_gpu)
+                .map(|v| (v, start.elapsed().as_millis()));
+        }
+        thread::scope(|scope| {
+            let loading = scope.spawn(move || {
+                let mut mt = Engine::new();
+                mt.ensure_translation(mt_gpu)?;
+                Ok(mt.mt)
+            });
+            let result = self.recognize_bytes(bmp, ocr_gpu);
+            let ocr_ms = start.elapsed().as_millis();
+            let loaded: Result<Option<Translator>> =
+                loading.join().map_err(|_| "Translation worker failed")?;
+            let blocks = result?;
+            if !blocks.is_empty() {
+                self.mt = loaded?;
+            }
+            Ok((blocks, ocr_ms))
+        })
+    }
+    pub fn translate(
+        &mut self,
+        lines: &[String],
+        to_english: bool,
+        gpu: bool,
+    ) -> Result<Vec<String>> {
+        if lines.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.ensure_translation(gpu)?;
         let mut out = Vec::with_capacity(lines.len());
         let mut batch = Vec::new();
         let mut bytes = 0;

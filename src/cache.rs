@@ -33,6 +33,9 @@ impl Cache {
             };
         }
     }
+    pub fn enabled(&self) -> bool {
+        self.0.lock().unwrap().on
+    }
     pub fn epoch(&self) -> usize {
         self.0.lock().unwrap().epoch
     }

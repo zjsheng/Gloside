@@ -4,6 +4,7 @@ mod bitmap;
 mod bridge;
 mod cache;
 mod engine;
+mod filter;
 mod monitor;
 mod overlay;
 mod service;
@@ -476,6 +477,14 @@ impl App {
                 self.finish();
                 return;
             }
+            3 if state.partial && !state.source => {
+                state.status = t(
+                    self.cfg.zh(),
+                    "译文尚未完成，可切换原图复制",
+                    "Still translating · switch to original to copy",
+                )
+                .into();
+            }
             3 if state.selection.is_some() => {
                 if state.copy(self.layer) {
                     self.notice = t(self.cfg.zh(), "图片已复制", "Image copied").into();
@@ -560,10 +569,54 @@ impl App {
             service::READY => {
                 while let Ok(u) = self.inbox.try_recv() {
                     match u {
-                        Update::Done(id, r) => {
+                        Update::Partial(id, lines, total) => {
+                            if let Some(o) = self.current.as_mut().filter(|o| o.ticket == id) {
+                                let zh = self.cfg.zh();
+                                let n = lines.len();
+                                o.finish(Ok(lines), zh);
+                                o.partial = true;
+                                o.status =
+                                    format!("{}  {n}/{total}", t(zh, "正在翻译", "Translating"));
+                                redraw(self.layer)
+                            }
+                        }
+                        Update::Done(id, r, timing) => {
                             if let Some(o) = &mut self.current {
                                 if o.ticket == id {
                                     o.finish(r, self.cfg.zh());
+                                    if o.translated.is_some() {
+                                        let fallback =
+                                            match (timing.ocr_cpu_fallback, timing.mt_cpu_fallback)
+                                            {
+                                                (true, true) => t(
+                                                    self.cfg.zh(),
+                                                    "两项回退 CPU",
+                                                    "Both on CPU fallback",
+                                                ),
+                                                (true, false) => t(
+                                                    self.cfg.zh(),
+                                                    "识别回退 CPU",
+                                                    "OCR on CPU fallback",
+                                                ),
+                                                (false, true) => t(
+                                                    self.cfg.zh(),
+                                                    "翻译回退 CPU",
+                                                    "MT on CPU fallback",
+                                                ),
+                                                _ => "",
+                                            };
+                                        let total = timing.total_ms as f64 / 1000.;
+                                        let ocr = timing.ocr_ms as f64 / 1000.;
+                                        if !fallback.is_empty() {
+                                            o.status =
+                                                format!("{fallback} · {total:.2}s · {}", o.status);
+                                        } else {
+                                            o.status.push_str(&format!(
+                                                " · OCR {ocr:.2}s · {} {total:.2}s",
+                                                t(self.cfg.zh(), "总计", "total")
+                                            ));
+                                        }
+                                    }
                                     redraw(self.layer)
                                 }
                             }
@@ -947,6 +1000,27 @@ mod integration {
     use super::*;
     use std::time::Duration;
     #[test]
+    fn partial_preview_preserves_original_and_clears_failed_results() {
+        unsafe {
+            let mut o = Overlay::new(sample().unwrap(), true);
+            o.selection = Some(rect(20, 18, 720, 330));
+            let lines = vec![(
+                [16, 12, 165, 40],
+                "Open settings".to_string(),
+                "打开设置".to_string(),
+            )];
+            o.finish(Ok(lines.clone()), true);
+            o.partial = true;
+            assert!(!o.source && o.translated.is_some());
+            o.source = true;
+            o.finish(Ok(lines), true);
+            assert!(o.source && !o.partial);
+            o.partial = true;
+            o.finish(Err("test failure".into()), true);
+            assert!(o.translated.is_none() && o.lines.is_empty() && o.source);
+        }
+    }
+    #[test]
     #[ignore = "opens the native demo window on an interactive Windows desktop"]
     fn window_flow() {
         unsafe { desktop(true).unwrap() }
@@ -1028,7 +1102,7 @@ mod integration {
             let mut o = Overlay::new(sample().unwrap(), true);
             o.submit(rect(20, 18, 720, 330), &service, &cfg);
             let timeout = Duration::from_secs(120);
-            let Update::Done(id, r) = inbox.recv_timeout(timeout).unwrap() else {
+            let Update::Done(id, r, _) = inbox.recv_timeout(timeout).unwrap() else {
                 panic!("missing response")
             };
             assert_eq!(id, o.ticket);

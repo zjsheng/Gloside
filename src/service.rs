@@ -22,8 +22,15 @@ pub enum Work {
     Browser(Vec<String>, bool, usize, SyncSender<Reply>),
     Release,
 }
+pub struct Timing {
+    pub ocr_ms: u128,
+    pub total_ms: u128,
+    pub ocr_cpu_fallback: bool,
+    pub mt_cpu_fallback: bool,
+}
 pub enum Update {
-    Done(usize, Result<Vec<Line>, String>),
+    Partial(usize, Vec<Line>, usize),
+    Done(usize, Result<Vec<Line>, String>, Timing),
     Devices(Option<bool>, Option<bool>),
     Metrics(String),
 }
@@ -128,21 +135,35 @@ impl Service {
                         if !valid() {
                             continue;
                         }
+                        let started = std::time::Instant::now();
+                        let mut ocr_ms = 0;
+                        let g = gpu.load(Ordering::Relaxed);
+                        let mut used_mt = false;
                         let result = (|| {
-                            let mut blocks = engine.recognize_bytes(&bmp, ocr_gpu)?;
+                            let (mut blocks, elapsed) =
+                                engine.screen_ocr(&bmp, ocr_gpu, g, !cache.enabled())?;
+                            ocr_ms = elapsed;
                             drop(bmp);
-                            blocks.retain(|b| !b.text.trim().is_empty());
+                            blocks.retain(|b| crate::filter::should_translate(&b.text, english));
                             blocks.sort_by_key(|b| (b.rect[1], b.rect[0]));
                             let mut translated = Vec::new();
-                            for batch in blocks.chunks(6) {
+                            // Split just the first group to show a quick preview without
+                            // moving every subsequent line into a different context.
+                            let lead = if blocks.len() > 6 { 1 } else { 0 };
+                            let first = blocks.len().min(6);
+                            for batch in [&blocks[..lead], &blocks[lead..first]]
+                                .into_iter()
+                                .chain(blocks[first..].chunks(6))
+                                .filter(|b| !b.is_empty())
+                            {
                                 if !valid() {
                                     return Err("Cancelled".into());
                                 }
                                 let input =
                                     batch.iter().map(|b| b.text.clone()).collect::<Vec<_>>();
-                                let g = gpu.load(Ordering::Relaxed);
                                 let answers =
                                     cache.run(epoch, (false, english, g), &input, || {
+                                        used_mt = true;
                                         engine.translate(&input, english, g)
                                     })?;
                                 if answers.len() != batch.len() {
@@ -154,11 +175,36 @@ impl Service {
                                         .zip(answers)
                                         .map(|(b, t)| (b.rect, b.text.clone(), t)),
                                 );
+                                if valid()
+                                    && translated.len() < blocks.len()
+                                    && translated.len() <= 6
+                                {
+                                    let _ = out.send(Update::Partial(
+                                        id,
+                                        translated.clone(),
+                                        blocks.len(),
+                                    ));
+                                    if hwnd != 0 {
+                                        unsafe {
+                                            PostMessageW(hwnd as _, READY, 0, 0);
+                                        }
+                                    }
+                                }
                             }
                             Ok(translated)
                         })();
                         if valid() {
-                            let _ = out.send(Update::Done(id, result));
+                            let (a, b) = engine.devices();
+                            let _ = out.send(Update::Done(
+                                id,
+                                result,
+                                Timing {
+                                    ocr_ms,
+                                    total_ms: started.elapsed().as_millis(),
+                                    ocr_cpu_fallback: ocr_gpu && a == Some(false),
+                                    mt_cpu_fallback: used_mt && g && b == Some(false),
+                                },
+                            ));
                         }
                     }
                 }
