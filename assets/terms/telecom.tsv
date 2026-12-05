@@ -1,0 +1,62 @@
+en	zh	cues_en	cues_zh
+adaptive modulation	自适应调制
+amplitude modulation	调幅	carrier|signal|radio|waveform|modulator	载波|信号|无线电|波形|调制器
+antenna gain	天线增益
+antenna polarization	天线极化
+automatic gain control	自动增益控制
+bandpass filter	带通滤波器
+base station	基站
+bit error rate	误码率
+bit rate	比特率
+carrier aggregation	载波聚合
+carrier frequency	载波频率
+channel bandwidth	信道带宽
+channel coding	信道编码
+channel estimation	信道估计
+code division multiple access	码分多址
+coherence bandwidth	相干带宽
+congestion control	拥塞控制
+cyclic prefix	循环前缀
+cyclic redundancy check	循环冗余校验
+data link layer	数据链路层
+default gateway	默认网关
+domain name system	域名系统
+downlink throughput	下行吞吐量
+error correction code	纠错码
+fiber optic cable	光缆
+forward error correction	前向纠错
+free-space path loss	自由空间路径损耗
+frequency division multiplexing	频分复用
+frequency modulation	调频	radio|carrier|signal|modulator|deviation	无线电|载波|信号|调制器|频偏
+frequency response	频率响应
+full duplex	全双工
+half duplex	半双工
+handover failure	切换失败	base station|mobile network|cellular|radio link|ue context	基站|移动网络|蜂窝|无线链路|用户设备
+impulse response	冲激响应
+insertion loss	插入损耗
+link budget	链路预算
+modulation scheme	调制方案
+multipath propagation	多径传播
+network address translation	网络地址转换
+noise figure	噪声系数
+optical fiber	光纤
+orthogonal frequency division multiplexing	正交频分复用
+packet loss	丢包
+packet loss rate	丢包率
+phase noise	相位噪声
+phase-locked loop	锁相环
+physical layer	物理层
+power spectral density	功率谱密度
+propagation delay	传播延迟
+quadrature amplitude modulation	正交幅度调制
+radio frequency	射频
+received signal strength	接收信号强度
+round-trip time	往返时间	packet|tcp|ping|latency|network|server	数据包|延迟|网络|服务器|tcp|ping
+routing table	路由表
+signal-to-noise ratio	信噪比
+spectral efficiency	频谱效率
+subnet mask	子网掩码
+symbol rate	符号率
+time division multiplexing	时分复用
+transmission line	传输线
+wireless access point	无线接入点

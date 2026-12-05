@@ -1,0 +1,17 @@
+body { margin:0; background:#faf9f5; color:#19362e; font:17px/1.8 "HarmonyOS Sans SC","Segoe UI","Microsoft YaHei UI",sans-serif }
+main { max-width:44rem; margin:auto; padding:clamp(20px,5vw,64px) 6vw 80px; overflow-wrap:anywhere }
+header, a { color:#146450; font-weight:600; text-underline-offset:4px }
+header { font-size:21px; letter-spacing:-.5px }
+h1, h2 { line-height:1.4; text-wrap:balance }
+h1 { font-size:clamp(26px,4vw,36px); margin:12px 0 }
+h2 { font-size:22px; border-top:1px solid #859d904d; padding-top:26px; margin:32px 0 14px }
+p { margin:12px 0 }
+figure { margin:20px 0 26px; text-align:center }
+img { display:block; margin:auto; max-width:100%; height:auto; border:1px solid #859d9055; border-radius:10px; box-sizing:border-box }
+figcaption { font-size:15px; margin-top:8px; opacity:.85 }
+h1 + p { padding:14px 18px; background:#19705a12; border-left:3px solid #39866e }
+@media (prefers-color-scheme:dark) {
+  body { background:#14231f; color:#e5eee8 }
+  header, a { color:#91dcc7 }
+  h1 + p { background:#ffffff0a }
+}

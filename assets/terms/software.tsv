@@ -1,0 +1,60 @@
+en	zh	cues_en	cues_zh
+access control list	访问控制列表
+application binary interface	应用二进制接口
+application programming interface	应用程序编程接口
+asynchronous I/O	异步 I/O
+atomic operation	原子操作
+automatic memory management	自动内存管理
+background thread	后台线程
+binary search tree	二叉搜索树
+build pipeline	构建流水线
+call stack	调用栈
+circular dependency	循环依赖
+cold start	冷启动	application|app|serverless|server|function instance|startup latency|cloud function|container|process startup|cold start time|cold start latency	应用|程序|软件|服务器|云函数|容器|进程|启动耗时|启动时间|启动延迟
+command-line argument	命令行参数
+command-line interface	命令行界面
+compiler optimization	编译器优化
+conditional breakpoint	条件断点
+connection pool	连接池
+continuous delivery	持续交付
+continuous integration	持续集成
+database transaction	数据库事务
+dependency injection	依赖注入
+device driver	设备驱动程序
+distributed tracing	分布式追踪
+dynamic linking	动态链接	library|linker|runtime|executable|compiler	链接库|链接器|运行时|可执行文件|编译器
+environment variable	环境变量
+exception handling	异常处理
+file descriptor	文件描述符
+garbage collection	垃圾回收	heap|runtime|memory|object allocation|virtual machine|pause time|compiler	堆内存|运行时|内存|对象分配|虚拟机|停顿时间|编译器
+global hotkey	全局快捷键
+hash table	哈希表
+heap allocation	堆分配	memory|object|allocator|compiler|runtime	内存|对象|分配器|编译器|运行时
+integration test	集成测试
+kernel mode	内核模式
+load balancer	负载均衡器
+memory leak	内存泄漏
+merge conflict	合并冲突
+message queue	消息队列
+mutual exclusion	互斥	thread|process|lock|semaphore|concurrency|critical section	线程|进程|锁|信号量|并发|临界区
+null pointer	空指针
+object-oriented programming	面向对象编程
+open source software	开源软件
+package manager	软件包管理器
+private key	私钥
+public key	公钥
+race condition	竞态条件
+recursive function	递归函数
+regression test	回归测试
+release build	发布构建	debug build|compiler|compile|binary|executable	调试构建|编译器|编译|二进制文件|可执行文件
+remote procedure call	远程过程调用
+runtime error	运行时错误
+source code	源代码
+stack overflow	栈溢出	recursion|stack size|exception|recursive|stack frame	递归|栈大小|异常|调用栈|栈帧
+static analysis	静态分析	source code|compiler|lint|code review|type checker	源代码|编译器|代码审查|类型检查
+thread pool	线程池
+thread safety	线程安全
+unit test	单元测试
+version control	版本控制
+virtual memory	虚拟内存
+worker thread	工作线程

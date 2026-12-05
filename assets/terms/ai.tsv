@@ -1,0 +1,61 @@
+en	zh	cues_en	cues_zh
+activation function	激活函数
+attention mechanism	注意力机制
+autoregressive model	自回归模型
+backpropagation	反向传播
+batch normalization	批归一化
+beam search	束搜索
+checkpoint file	检查点文件
+class imbalance	类别不平衡
+classification accuracy	分类准确率
+confusion matrix	混淆矩阵
+context window	上下文窗口	token|model|prompt|inference|llm|conversation	词元|模型|提示词|推理|大语言模型|对话|token
+contrastive learning	对比学习
+convolutional neural network	卷积神经网络
+cosine similarity	余弦相似度
+cross-entropy loss	交叉熵损失
+data augmentation	数据增强
+decision tree	决策树
+diffusion model	扩散模型	latent|denoising|image generation|training|text-to-image|diffusion step	潜空间|去噪|图像生成|训练|文生图|扩散步
+embedding vector	嵌入向量
+feature extraction	特征提取
+feedforward neural network	前馈神经网络
+few-shot learning	少样本学习
+fine-tuning	微调	model|training|dataset|parameter|adapter|llm|weight	模型|训练|数据集|参数|适配器|大语言模型|权重
+generative adversarial network	生成对抗网络
+gradient accumulation	梯度累积
+gradient clipping	梯度裁剪
+gradient descent	梯度下降
+hidden layer	隐藏层	neural|network|activation|neuron|weight	神经|网络|激活|神经元|权重
+inference latency	推理延迟
+inference server	推理服务器
+knowledge distillation	知识蒸馏
+large language model	大语言模型
+latent space	潜在空间
+layer normalization	层归一化
+learning rate	学习率
+loss function	损失函数
+machine learning	机器学习
+mean squared error	均方误差
+mixed precision training	混合精度训练
+model quantization	模型量化
+multi-head attention	多头注意力
+natural language processing	自然语言处理
+object detection	目标检测
+optical character recognition	光学字符识别
+positional encoding	位置编码	transformer|token|attention|sequence|embedding	变换器|词元|注意力|序列|嵌入|transformer
+pretrained model	预训练模型
+prompt engineering	提示词工程
+recurrent neural network	循环神经网络
+reinforcement learning	强化学习
+retrieval-augmented generation	检索增强生成
+self-attention	自注意力
+semantic segmentation	语义分割
+stochastic gradient descent	随机梯度下降
+supervised learning	监督学习
+training dataset	训练数据集
+unsupervised learning	无监督学习
+validation set	验证集	training|model|dataset|loss|evaluation	训练|模型|数据集|损失|评估
+vector database	向量数据库
+weight decay	权重衰减
+zero-shot learning	零样本学习

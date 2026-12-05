@@ -16,7 +16,7 @@ use std::{
 };
 
 type Result<T> = std::result::Result<T, String>;
-const MODEL: &str = "models/Hy-MT2-1.8B-Q4_K_M.gguf";
+pub const MODEL: &str = "models/Hy-MT2-1.8B-Q4_K_M.gguf";
 const NO_WINDOW: u32 = 0x0800_0000;
 const DEADLINE: Duration = Duration::from_secs(60);
 
@@ -332,12 +332,38 @@ impl Translator {
     }
 
     fn batch(&self, lines: &[String], english: bool) -> Result<Vec<String>> {
-        let lang = if english { "英语" } else { "简体中文" };
-        let prompt = format!(
-            "将以下软件界面文本逐行翻译为{lang}。每行对应一个译文，保持原有换行和顺序，\
+        if english && lines.iter().any(|s| crate::english::label(s).is_some()) {
+            let pending: Vec<_> = lines
+                .iter()
+                .filter(|s| crate::english::label(s).is_none())
+                .cloned()
+                .collect();
+            let mut inferred = if pending.is_empty() {
+                Vec::new()
+            } else {
+                self.batch(&pending, true)?
+            }
+            .into_iter();
+            return lines
+                .iter()
+                .map(|s| {
+                    crate::english::label(s)
+                        .map(String::from)
+                        .or_else(|| inferred.next())
+                        .ok_or_else(|| "Missing translation".into())
+                })
+                .collect();
+        }
+        let prompt = if english {
+            crate::english::prompt(lines)
+        } else {
+            let lang = "简体中文";
+            format!(
+                "将以下软件界面文本逐行翻译为{lang}。每行对应一个译文，保持原有换行和顺序，\
              准确保留文件名、数值、错误码和快捷键，只输出译文，不要解释：\n{}",
-            lines.join("\n")
-        );
+                lines.join("\n")
+            )
+        };
         let body = json!({
             "messages": [{"role": "user", "content": prompt}],
             "temperature": 0,
@@ -356,8 +382,26 @@ impl Translator {
             .as_str()
             .ok_or("Missing translation")?
             .trim();
-        let out: Vec<_> = text.lines().map(|s| s.trim().to_owned()).collect();
+        // Some models use blank lines as paragraph separators. Keep the
+        // strict one-result-per-source check before associating any text.
+        let mut out: Vec<_> = text
+            .lines()
+            .map(str::trim)
+            .filter(|s| !english || !s.is_empty())
+            .map(str::to_owned)
+            .collect();
         if out.len() == lines.len() && out.iter().all(|s| !s.is_empty()) {
+            if english && lines.len() > 1 {
+                for (source, answer) in lines.iter().zip(&mut out) {
+                    if crate::english::suspect(source, answer, lines) {
+                        if let Ok(mut single) = self.batch(std::slice::from_ref(source), true) {
+                            if !crate::english::suspect(source, &single[0], lines) {
+                                *answer = single.remove(0);
+                            }
+                        }
+                    }
+                }
+            }
             return Ok(out);
         }
         if lines.len() == 1 {
@@ -566,8 +610,17 @@ impl Engine {
         if lines.is_empty() {
             return Ok(Vec::new());
         }
+        let batches = split_batches(lines, to_english)?;
+        if to_english {
+            if let Some(labels) = lines
+                .iter()
+                .map(|s| crate::english::label(s).map(String::from))
+                .collect::<Option<Vec<_>>>()
+            {
+                return Ok(labels);
+            }
+        }
         self.ensure_translation(gpu)?;
-        let batches = split_batches(lines)?;
         let mut out = Vec::with_capacity(lines.len());
         for group in batches.chunks(GPU_SLOTS) {
             let mt = self.mt.as_ref().unwrap();
@@ -603,7 +656,7 @@ impl Engine {
     }
 }
 
-fn split_batches(lines: &[String]) -> Result<Vec<Vec<String>>> {
+fn split_batches(lines: &[String], to_english: bool) -> Result<Vec<Vec<String>>> {
     let mut groups = Vec::new();
     let mut batch = Vec::new();
     let mut bytes = 0;
@@ -612,9 +665,16 @@ fn split_batches(lines: &[String]) -> Result<Vec<Vec<String>>> {
         if s.trim().is_empty() || s.len() > 1100 {
             return Err("Empty or oversized text block.".into());
         }
-        if batch.len() == 6 || bytes + s.len() > 1100 {
+        // A long paragraph can absorb its neighbours into a single output.
+        // Give it a separate slot while keeping short UI strings together.
+        let separate = to_english && crate::english::standalone(&s);
+        if !batch.is_empty() && (separate || batch.len() == 6 || bytes + s.len() > 1100) {
             groups.push(std::mem::take(&mut batch));
             bytes = 0;
+        }
+        if separate {
+            groups.push(vec![s]);
+            continue;
         }
         bytes += s.len();
         batch.push(s);
@@ -629,15 +689,39 @@ fn split_batches(lines: &[String]) -> Result<Vec<Vec<String>>> {
 mod tests {
     use super::*;
     #[test]
+    fn preserve_order_at_paragraph_boundaries() {
+        let list = vec![
+            "短标题".into(),
+            "长".repeat(96),
+            format!("3、{}", "文".repeat(62)),
+            "结束".into(),
+        ];
+        let batches = split_batches(&list, true).unwrap();
+        assert_eq!(batches.len(), 4);
+        assert_eq!(batches.concat(), list);
+        assert_eq!(split_batches(&list, false).unwrap(), vec![list]);
+    }
+
+    #[test]
+    fn local_controls_need_no_worker_and_keep_duplicates() {
+        let mut e = Engine::new();
+        let labels = ["双语字幕".into(), "重试".into(), "双语字幕".into()];
+        assert_eq!(
+            e.translate(&labels, true, true).unwrap(),
+            ["Bilingual subtitles", "Retry", "Bilingual subtitles"]
+        );
+        assert_eq!(e.devices().1, None);
+    }
+    #[test]
     fn batches_preserve_order_and_byte_limits() {
         let mut lines: Vec<String> = (0..96).map(|i| format!("Item {i}")).collect();
         lines[7] = "字".repeat(365);
-        let batches = split_batches(&lines).unwrap();
+        let batches = split_batches(&lines, true).unwrap();
         assert!(batches.iter().all(|b| !b.is_empty()
             && b.len() <= 6
             && b.iter().map(String::len).sum::<usize>() <= 1100));
         assert_eq!(batches.into_iter().flatten().collect::<Vec<_>>(), lines);
-        assert!(split_batches(&["字".repeat(367)]).is_err());
+        assert!(split_batches(&["字".repeat(367)], true).is_err());
     }
 
     #[test]

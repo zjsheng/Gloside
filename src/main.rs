@@ -1,18 +1,32 @@
 #![windows_subsystem = "windows"]
 #![cfg(windows)]
+mod art;
 mod bitmap;
 mod brand;
 mod bridge;
 mod cache;
+mod credentials;
+mod document;
 mod engine;
+mod english;
 mod filter;
+mod fonts;
+mod glossary;
+mod glossary_dialog;
+mod microsoft;
 mod monitor;
 mod overlay;
+mod pack_download;
+mod packs;
 mod paragraph;
+mod provider_dialog;
 mod reading;
 mod replacement;
 mod service;
 mod settings;
+mod setup;
+mod sidebar;
+mod term_io;
 mod theme;
 mod ui;
 use bitmap::*;
@@ -33,6 +47,7 @@ use windows_sys::Win32::{
 };
 const TRAY: u32 = WM_APP + 6;
 const DO: u32 = WM_APP + 7;
+const CONFIGURE: u32 = WM_APP + 24;
 const IDLE: [usize; 4] = [15, 60, 180, 0];
 const MOUSE_LEAVE: u32 = 0x02a3;
 thread_local! {static APP:RefCell<Option<App>>=const{RefCell::new(None)};}
@@ -52,9 +67,14 @@ struct App {
     page: usize,
     hover: Option<usize>,
     keyboard: bool,
-    logo: HICON,
+    license_page: usize,
+    reading_mode: usize,
+    slide: usize,
+    viewport: (i32, i32),
     scale: f32,
     demo: bool,
+    setup_job: Option<setup::Job>,
+    setup_feedback: Option<(String, bool)>,
 }
 fn t<'a>(zh: bool, a: &'a str, b: &'a str) -> &'a str {
     if zh {
@@ -67,7 +87,14 @@ unsafe fn redraw(hw: HWND) {
     InvalidateRect(hw, null(), 0);
 }
 unsafe fn show(hw: HWND) {
-    ShowWindow(hw, SW_SHOWNORMAL);
+    ShowWindow(
+        hw,
+        if IsIconic(hw) != 0 {
+            SW_RESTORE
+        } else {
+            SW_SHOW
+        },
+    );
     SetForegroundWindow(hw);
     SetFocus(hw);
     redraw(hw);
@@ -82,6 +109,13 @@ fn scaled(r: RECT, s: f32) -> RECT {
     }
 }
 impl App {
+    fn fit_viewport(&mut self, width: i32, height: i32) {
+        self.scale = fit_scale(width, height);
+        self.viewport = (
+            (width as f32 / self.scale).ceil() as i32,
+            (height as f32 / self.scale).ceil() as i32,
+        );
+    }
     unsafe fn finish(&mut self) {
         self.service.cancel();
         self.current = None;
@@ -90,6 +124,20 @@ impl App {
         // Stay in the tray after closing the preview. Only an explicit user action reopens settings.
     }
     unsafe fn begin(&mut self, area: bool, manual: bool) {
+        if !self.demo {
+            let base = engine::home();
+            let ready = if manual || self.cfg.microsoft {
+                setup::ready_ocr(&base)
+            } else {
+                setup::ready_offline(&base)
+            };
+            // The manual screenshot tool can still copy an image without OCR.
+            if !ready && !manual {
+                self.open_setup();
+                show(self.main);
+                return;
+            }
+        }
         if self.current.is_some() {
             self.finish();
             return;
@@ -97,10 +145,6 @@ impl App {
         self.record = None;
         // Suppress the hide animation before taking a snapshot. DwmFlush alone
         // can return while an animation still shows the old window.
-        #[link(name = "dwmapi")]
-        extern "system" {
-            fn DwmSetWindowAttribute(hwnd: HWND, attr: u32, value: *const i32, size: u32) -> i32;
-        }
         const DWMWA_TRANSITIONS_FORCEDISABLED: u32 = 3;
         DwmSetWindowAttribute(self.main, DWMWA_TRANSITIONS_FORCEDISABLED, &1, 4);
         ShowWindow(self.main, SW_HIDE);
@@ -126,6 +170,7 @@ impl App {
             }
         };
         let mut state = Overlay::new(screen, area);
+        state.theme = self.cfg.theme;
         state.manual = manual;
         if !area {
             state.submit(
@@ -161,18 +206,181 @@ impl App {
         }
         redraw(self.main)
     }
+    unsafe fn open_setup(&mut self) {
+        self.page = setup::PAGE;
+        self.focus = setup::OFFLINE;
+        self.hover = None;
+        self.buttons.clear();
+        PostMessageW(self.main, WM_APP + 18, 0, 0);
+        redraw(self.main);
+    }
+    unsafe fn setup_complete(&mut self) {
+        self.cfg.setup_seen = true;
+        if self.page == setup::PAGE {
+            self.action(20);
+        }
+        self.notice = t(self.cfg.zh(), "翻译已就绪", "Translation is ready").into();
+        self.persist();
+    }
+    unsafe fn start_setup(&mut self, mode: setup::Mode) {
+        let base = engine::home();
+        let offline = mode == setup::Mode::Offline;
+        self.setup_feedback = None;
+        let job = if setup::size(&base, offline) == 0 {
+            None
+        } else {
+            match setup::Job::start(self.main as isize, mode, base) {
+                Ok(job) => Some(job),
+                Err(error) => {
+                    self.setup_feedback =
+                        Some((setup::Failure::from(error).message(self.cfg.zh()), true));
+                    redraw(self.main);
+                    return;
+                }
+            }
+        };
+        if offline && self.cfg.microsoft {
+            self.cfg.microsoft = false;
+            self.service.set_microsoft(false);
+            self.persist();
+        }
+        if let Some(job) = job {
+            self.setup_job = Some(job);
+            self.focus = setup::STOP;
+            SetTimer(self.main, setup::TIMER, 200, None);
+            redraw(self.main);
+        } else {
+            self.setup_complete();
+        }
+    }
+    unsafe fn finish_setup(&mut self) {
+        let Some(result) = self
+            .setup_job
+            .as_ref()
+            .and_then(|job| job.result.try_recv().ok())
+        else {
+            return;
+        };
+        self.setup_job.take();
+        KillTimer(self.main, setup::TIMER);
+        match result {
+            Ok(()) => self.setup_complete(),
+            Err(error) => {
+                let alert = !matches!(error, setup::Failure::Cancelled);
+                self.setup_feedback = Some((error.message(self.cfg.zh()), alert));
+                self.focus = if self.cfg.microsoft {
+                    setup::OCR_ONLY
+                } else {
+                    setup::OFFLINE
+                };
+                redraw(self.main);
+            }
+        }
+    }
     unsafe fn action(&mut self, id: usize) {
         self.notice.clear();
         self.record = None;
         match id {
+            setup::OPEN => {
+                self.open_setup();
+                return;
+            }
+            setup::OFFLINE | setup::OCR_ONLY => {
+                if self.page == setup::PAGE && self.setup_job.is_none() && !self.demo {
+                    self.start_setup(if id == setup::OFFLINE {
+                        setup::Mode::Offline
+                    } else {
+                        setup::Mode::Ocr
+                    });
+                }
+                return;
+            }
+            setup::MICROSOFT => {
+                if self.page == setup::PAGE && self.setup_job.is_none() && !self.demo {
+                    PostMessageW(self.main, CONFIGURE, setup::MICROSOFT, 0);
+                }
+                return;
+            }
+            setup::LATER => {
+                if self.page == setup::PAGE {
+                    self.cfg.setup_seen = true;
+                    self.action(20);
+                    self.persist();
+                }
+                return;
+            }
+            setup::STOP => {
+                if let Some(job) = &self.setup_job {
+                    job.stop();
+                    redraw(self.main);
+                }
+                return;
+            }
+            66 => {
+                if self.cfg.microsoft {
+                    self.cfg.microsoft = false;
+                    self.service.set_microsoft(false);
+                    self.persist();
+                }
+                redraw(self.main);
+                return;
+            }
+            67..=69 => {
+                // Run the dialog outside APP's mutable borrow. Its nested message
+                // loop must be able to repaint the owner and drain worker messages.
+                if !self.demo {
+                    PostMessageW(self.main, CONFIGURE, id, 0);
+                }
+                return;
+            }
             0 | 1 | 13 => {
                 self.begin(id != 0, id == 13);
                 return;
             }
             12 => self.cfg.cache = !self.cfg.cache,
             2 => self.cfg.english = !self.cfg.english,
-            20..=22 => {
+            50..=52 => self.cfg.theme = id - 50,
+            53..=60 => {
+                match id {
+                    53..=55 => self.reading_mode = id - 53,
+                    56 => self.slide = (self.slide + 2) % 3,
+                    57 => self.slide = (self.slide + 1) % 3,
+                    _ => self.slide = id - 58,
+                }
+                redraw(self.main);
+                return;
+            }
+            61..=63 => {
+                let cmd = match id {
+                    61 => SC_MINIMIZE,
+                    62 if IsZoomed(self.main) != 0 => SC_RESTORE,
+                    62 => SC_MAXIMIZE,
+                    _ => SC_CLOSE,
+                };
+                self.hover = None;
+                PostMessageW(self.main, WM_SYSCOMMAND, cmd as usize, 0);
+                return;
+            }
+            64 | 65 => {
+                let dc = GetDC(self.main);
+                if dc.is_null() {
+                    return;
+                }
+                let pages = ui::license_pages(dc);
+                ReleaseDC(self.main, dc);
+                self.license_page =
+                    (self.license_page + if id == 64 { pages - 1 } else { 1 }) % pages;
+                redraw(self.main);
+                return;
+            }
+            20..=23 => {
+                self.license_page = 0;
                 self.page = id;
+                self.focus = match id {
+                    20 => 1,
+                    23 => 65,
+                    _ => id,
+                };
                 PostMessageW(self.main, WM_APP + 18, 0, 0);
                 self.hover = None;
                 self.buttons.clear();
@@ -221,8 +429,16 @@ impl App {
                 if self.current.is_some() {
                     self.finish()
                 }
-                self.page = 20;
-                self.focus = 1;
+                self.page = if self.demo || self.cfg.setup_seen {
+                    20
+                } else {
+                    setup::PAGE
+                };
+                self.focus = if self.page == setup::PAGE {
+                    setup::OFFLINE
+                } else {
+                    1
+                };
                 self.keyboard = false;
                 show(self.main);
                 PostMessageW(self.main, WM_APP + 18, 0, 0);
@@ -237,14 +453,76 @@ impl App {
             return;
         };
         let zh = self.cfg.zh();
+        if matches!(action, Action::Panel | Action::Reverse | Action::View(_)) {
+            state.copy_choices = false;
+            if state.dragging_text() {
+                ReleaseCapture();
+            }
+            state.clear_text();
+        }
         match action {
-            Action::Translate if state.waiting => {
+            Action::Reverse if state.can_reverse() => {
+                let Some(r) = state.selection else { return };
+                let mut cfg = self.cfg.clone();
+                cfg.english = !state.to_english;
+                // Always translate the original pixels. Drop the old preview before
+                // accepting another copy command or a partial reply.
+                state.reverse_pending |= state.view == View::Replacement;
+                state.translated = None;
+                state.replacement = None;
+                state.unreplaced = 0;
+                state.omitted = 0;
+                state.lines.clear();
+                state.sources = Default::default();
+                state.panel = false;
+                state.offset = 0;
+                state.hover = None;
+                state.view = View::Original;
+                state.submit(r, &self.service, &cfg);
+            }
+            Action::CopyText if state.waiting => state.extract_text(&self.service, &self.cfg),
+            Action::CopyText if !state.partial && state.translated.is_some() => {
+                state.copy_choices = true;
+                state.hover = None;
+            }
+            Action::Back => {
+                state.copy_choices = false;
+                state.hover = None;
+            }
+            Action::CopySource | Action::CopyTranslation => {
+                let Some(content) = state.copy_content(action) else {
+                    return;
+                };
+                if copy_unicode(self.layer, &content) {
+                    self.notice = t(zh, "文本已复制", "Text copied").into();
+                    self.finish();
+                    return;
+                }
+
+                state.copy_choices = false;
+                state.view = View::Bilingual;
+                state.status = t(
+                    zh,
+                    "无法写入剪贴板，请重试",
+                    "Clipboard unavailable · try again",
+                )
+                .into();
+            }
+            Action::Translate if state.waiting && !state.extracting => {
                 if let Some(r) = state.selection {
-                    state.submit(r, &self.service, &self.cfg);
+                    let mut cfg = self.cfg.clone();
+                    cfg.english = state.to_english;
+                    state.submit(r, &self.service, &cfg);
                 }
             }
-            Action::View(v) => state.choose(v, zh),
+            Action::View(v) => {
+                if state.translated.is_some() && !(state.partial && v == View::Replacement) {
+                    state.reverse_pending = false;
+                }
+                state.choose(v, zh)
+            }
             Action::Panel if state.translated.is_some() => {
+                state.reverse_pending = false;
                 state.panel = !state.panel;
                 if state.panel {
                     state.view = View::Bilingual;
@@ -280,8 +558,22 @@ impl App {
         redraw(self.layer)
     }
     unsafe fn key(&mut self, code: u32) {
-        if self.current.is_some() {
+        if let Some(panel) = self.current.as_mut() {
+            if panel.panel_visible()
+                && GetKeyState(VK_CONTROL as i32) < 0
+                && matches!(code, 65 | 67)
+            {
+                if code == 65 {
+                    panel.select_all_text()
+                } else {
+                    panel.copy_selection(self.layer);
+                }
+                redraw(self.layer);
+                return;
+            }
             match code {
+                27 if panel.copy_choices => self.preview_action(Action::Back),
+                13 if panel.copy_choices => return,
                 27 => self.finish(),
                 13 => self.preview_action(Action::Copy),
                 9 => {
@@ -302,6 +594,18 @@ impl App {
                     redraw(self.layer)
                 }
                 80 => self.preview_action(Action::Panel),
+                33 | 34 | 36 | 35 => {
+                    let o = self.current.as_mut().unwrap();
+                    let delta = match code {
+                        33 => -1,
+                        34 => 1,
+                        36 => i32::MIN,
+                        _ => i32::MAX,
+                    };
+                    if o.scroll_document(delta, true) {
+                        redraw(self.layer);
+                    }
+                }
                 _ => {}
             }
         } else if let Some(i) = self.record {
@@ -344,7 +648,23 @@ impl App {
                     }
                     redraw(self.main)
                 }
+                37 | 39 if matches!(self.focus, 50..=55 | 58..=60) => {
+                    let order = match self.focus {
+                        50..=52 => [50, 51, 52],
+                        53..=55 => [54, 53, 55], // Original, bilingual, translated
+                        _ => [58, 59, 60],
+                    };
+                    self.keyboard = true;
+                    let current = order.iter().position(|&id| id == self.focus).unwrap_or(0);
+                    self.focus = order[(current + if code == 39 { 1 } else { 2 }) % 3];
+                    self.action(self.focus);
+                }
                 13 | 32 => self.action(self.focus),
+                27 if self.page == 23 => self.action(22),
+                37 | 33 if self.page == 23 => self.action(64),
+                39 | 34 if self.page == 23 => self.action(65),
+                27 if self.page == setup::PAGE => self.action(setup::LATER),
+                27 if self.page != 20 => self.action(20),
                 27 => {
                     ShowWindow(self.main, SW_HIDE);
                 }
@@ -356,16 +676,54 @@ impl App {
         let x = l as i16 as i32;
         let y = (l >> 16) as i16 as i32;
         match msg {
+            setup::DONE if hw == self.main => self.finish_setup(),
+            WM_TIMER if hw == self.main && w == setup::TIMER && self.page == setup::PAGE => {
+                redraw(hw)
+            }
             service::READY => {
                 while let Ok(u) = self.inbox.try_recv() {
                     match u {
+                        Update::Extracted(id, result) => {
+                            let Some(o) = self.current.as_mut().filter(|o| {
+                                o.extracting
+                                    && o.ticket == id
+                                    && self.service.ticket.load(Ordering::SeqCst) == id
+                            }) else {
+                                continue;
+                            };
+                            o.extracting = false;
+                            let zh = self.cfg.zh();
+                            o.status = match result {
+                                Ok(s) if s.trim().is_empty() => t(
+                                    zh,
+                                    "未识别到文字，可复制原图",
+                                    "No text found · try Copy original",
+                                ),
+                                Ok(s) if copy_unicode(self.layer, &s) => {
+                                    self.notice = t(zh, "文本已复制", "Text copied").into();
+                                    self.finish();
+                                    continue;
+                                }
+                                Ok(_) => t(
+                                    zh,
+                                    "无法写入剪贴板，请重试",
+                                    "Clipboard unavailable · try again",
+                                ),
+                                Err(_) => t(
+                                    zh,
+                                    "识别失败，请检查本地 OCR 模型",
+                                    "Check the local OCR model and retry",
+                                ),
+                            }
+                            .into();
+                            redraw(self.layer);
+                        }
                         Update::Partial(id, lines, total, sources) => {
                             if let Some(o) = self.current.as_mut().filter(|o| o.ticket == id) {
                                 let zh = self.cfg.zh();
                                 let n = lines.len();
                                 o.sources = sources;
-                                o.finish(Ok(lines), zh);
-                                o.partial = true;
+                                o.update_lines(Ok(lines), zh, true);
                                 o.status =
                                     format!("{}  {n}/{total}", t(zh, "正在翻译", "Translating"));
                                 redraw(self.layer)
@@ -374,9 +732,16 @@ impl App {
                         Update::Done(id, r, timing) => {
                             if let Some(o) = &mut self.current {
                                 if o.ticket == id {
+                                    o.original = timing.original;
                                     o.sources = timing.sources;
-                                    o.finish(r, self.cfg.zh());
+                                    o.finish(
+                                        r.map_err(|e| provider_dialog::friendly(self.cfg.zh(), &e)),
+                                        self.cfg.zh(),
+                                    );
                                     if o.translated.is_some() {
+                                        if std::mem::take(&mut o.reverse_pending) {
+                                            o.choose(View::Replacement, self.cfg.zh());
+                                        }
                                         let fallback =
                                             match (timing.ocr_cpu_fallback, timing.mt_cpu_fallback)
                                             {
@@ -414,8 +779,12 @@ impl App {
                             }
                         }
                         Update::Metrics(s) => {
-                            self.metrics = s;
-                            redraw(self.main)
+                            if self.metrics != s {
+                                self.metrics = s;
+                                if self.page == 20 {
+                                    InvalidateRect(self.main, &self.meter_bounds(), 0);
+                                }
+                            }
                         }
                         Update::Devices(a, b) => {
                             self.devices = (a, b);
@@ -449,7 +818,7 @@ impl App {
                     redraw(self.layer)
                 }
             }
-            WM_LBUTTONDOWN if hw == self.main => {
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if hw == self.main => {
                 if let Some((_, id)) = self.buttons.iter().copied().find(|(r, _)| inside(*r, x, y))
                 {
                     self.keyboard = false;
@@ -463,10 +832,13 @@ impl App {
                         state.anchor = Some((x, y));
                         state.cursor = (x, y);
                         SetCapture(hw);
-                    } else if let Some((_, action)) =
-                        state.buttons().into_iter().find(|(r, _)| inside(*r, x, y))
-                    {
+                    } else if let Some(action) = state.hit_test(x, y) {
                         self.preview_action(action)
+                    } else if state.panel_visible() {
+                        if state.start_text(x, y) {
+                            SetCapture(hw);
+                        }
+                        redraw(hw)
                     }
                 }
             }
@@ -504,14 +876,23 @@ impl App {
             WM_MOUSEMOVE if hw == self.layer => {
                 if let Some(state) = &mut self.current {
                     if state.selection.is_some() {
-                        let hover = state
-                            .buttons()
-                            .into_iter()
-                            .find(|(r, _)| inside(*r, x, y))
-                            .map(|x| x.1);
+                        if state.dragging_text() {
+                            SetCursor(LoadCursorW(null_mut(), IDC_IBEAM));
+                            if state.move_text(x, y) {
+                                redraw(hw)
+                            }
+                            return;
+                        }
+                        let hover = state.hit_test(x, y);
                         SetCursor(LoadCursorW(
                             null_mut(),
-                            if hover.is_some() { IDC_HAND } else { IDC_ARROW },
+                            if hover.is_some() {
+                                IDC_HAND
+                            } else if state.panel_text_at(x, y) {
+                                IDC_IBEAM
+                            } else {
+                                IDC_ARROW
+                            },
                         ));
                         if state.hover != hover {
                             state.hover = hover;
@@ -528,29 +909,48 @@ impl App {
             }
             WM_LBUTTONUP if hw == self.layer => {
                 if let Some(o) = &mut self.current {
-                    if let Some(a) = o.anchor.take() {
+                    if o.dragging_text() {
+                        o.move_text(x, y);
+                        o.stop_text();
+                        ReleaseCapture();
+                        redraw(hw);
+                    } else if let Some(a) = o.anchor.take() {
                         ReleaseCapture();
                         let r = overlay::pick(a, (x, y), o.screen.w, o.screen.h);
                         if r.right - r.left >= 4 && r.bottom - r.top >= 4 {
                             o.select(r, &self.service, &self.cfg)
                         }
                         redraw(hw)
+                    } else if GetCapture() == hw {
+                        // A partial translation update may have invalidated the selection.
+                        ReleaseCapture();
                     }
                 }
             }
             WM_MOUSEWHEEL => {
                 if let Some(o) = &mut self.current {
-                    if o.panel {
-                        o.offset = if (w >> 16) as i16 > 0 {
-                            o.offset.saturating_sub(1)
-                        } else {
-                            (o.offset + 1).min(o.lines.len().saturating_sub(1))
-                        };
+                    if o.panel_visible() {
+                        o.scroll_panel((w >> 16) as i16 > 0);
+                        redraw(self.layer)
+                    } else if o.scroll_document(-((w >> 16) as i16 as i32).signum(), false) {
                         redraw(self.layer)
                     }
                 }
             }
-            WM_RBUTTONDOWN if hw == self.layer => self.finish(),
+            WM_CAPTURECHANGED if hw == self.layer => {
+                if let Some(o) = self.current.as_mut() {
+                    o.stop_text()
+                }
+            }
+            WM_RBUTTONDOWN if hw == self.layer => {
+                if let Some(o) = self.current.as_mut().filter(|o| o.panel_text_at(x, y)) {
+                    if o.copy_selection(hw) {
+                        redraw(hw)
+                    }
+                } else {
+                    self.finish()
+                }
+            }
             WM_DISPLAYCHANGE if self.current.is_some() => self.finish(),
             TRAY if l as u32 == WM_LBUTTONUP => self.action(11),
             TRAY if l as u32 == WM_RBUTTONUP => {
@@ -611,7 +1011,174 @@ unsafe fn sample() -> Result<Image, String> {
     }
     Ok(im)
 }
+// Keep a normal Windows frame for native move, snap and resize behaviour. The
+// entire frame is drawable client area, including the custom caption buttons.
+#[link(name = "dwmapi")]
+extern "system" {
+    fn DwmSetWindowAttribute(hwnd: HWND, attr: u32, value: *const i32, size: u32) -> i32;
+    fn DwmExtendFrameIntoClientArea(hwnd: HWND, margins: *const [i32; 4]) -> i32;
+}
+unsafe fn style_dialog(hw: HWND, theme: usize) {
+    const DWMWA_USE_IMMERSIVE_DARK_MODE: u32 = 20;
+    DwmSetWindowAttribute(hw, DWMWA_USE_IMMERSIVE_DARK_MODE, &i32::from(theme == 2), 4);
+}
+unsafe fn style_frame(hw: HWND) {
+    // Use the system compositor for the shadow and clipping. No window
+    // region or layered capture window, which would disable native rounding.
+    const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 33;
+    const DWMWCP_ROUND: i32 = 2;
+    const DWMWA_BORDER_COLOR: u32 = 34;
+    const DWMWA_COLOR_NONE: i32 = -2;
+    DwmExtendFrameIntoClientArea(hw, &[1, 1, 1, 1]);
+    // Unsupported attributes on older Windows leave the in-client stroke.
+    DwmSetWindowAttribute(hw, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND, 4);
+    DwmSetWindowAttribute(hw, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE, 4);
+}
+unsafe fn monitor_info(monitor: HMONITOR) -> Option<MONITORINFO> {
+    let mut info: MONITORINFO = zeroed();
+    info.cbSize = std::mem::size_of_val(&info) as u32;
+    (GetMonitorInfoW(monitor, &mut info) != 0).then_some(info)
+}
+fn fit_scale(width: i32, height: i32) -> f32 {
+    (width as f32 / ui::W as f32).min(height as f32 / ui::H as f32)
+}
+fn normal_bounds(work: RECT, dpi: u32) -> RECT {
+    let width = work.right - work.left;
+    let height = work.bottom - work.top;
+    let scale = (dpi as f32 / 96.)
+        .min(fit_scale(width - 16, height - 16))
+        .max(0.1);
+    let size = scaled(rect(0, 0, ui::W, ui::H), scale);
+    rect(
+        work.left + (width - size.right) / 2,
+        work.top + (height - size.bottom) / 2,
+        size.right,
+        size.bottom,
+    )
+}
+unsafe fn frame_hit(hw: HWND, l: isize) -> u32 {
+    let mut p = POINT {
+        x: l as i16 as i32,
+        y: (l >> 16) as i16 as i32,
+    };
+    ScreenToClient(hw, &mut p);
+    if IsZoomed(hw) == 0 {
+        let mut bounds = zeroed();
+        GetClientRect(hw, &mut bounds);
+        let edge = (GetDpiForWindow(hw) as i32 * 5 / 96).max(4);
+        let horizontal = if p.x < edge {
+            -1
+        } else if p.x >= bounds.right - edge {
+            1
+        } else {
+            0
+        };
+        let vertical = if p.y < edge {
+            -1
+        } else if p.y >= bounds.bottom - edge {
+            1
+        } else {
+            0
+        };
+        match (horizontal, vertical) {
+            (-1, -1) => return HTTOPLEFT,
+            (1, -1) => return HTTOPRIGHT,
+            (-1, 1) => return HTBOTTOMLEFT,
+            (1, 1) => return HTBOTTOMRIGHT,
+            (-1, _) => return HTLEFT,
+            (1, _) => return HTRIGHT,
+            (_, -1) => return HTTOP,
+            (_, 1) => return HTBOTTOM,
+            _ => {}
+        }
+    }
+    APP.with(|slot| {
+        if let Ok(a) = slot.try_borrow() {
+            if let Some(app) = a.as_ref() {
+                if p.y < (79. * app.scale).round() as i32
+                    && !app.buttons.iter().any(|(r, _)| inside(*r, p.x, p.y))
+                {
+                    return HTCAPTION;
+                }
+            }
+        }
+        HTCLIENT
+    })
+}
 unsafe extern "system" fn proc(hw: HWND, msg: u32, w: usize, l: isize) -> isize {
+    if msg == CONFIGURE {
+        let language = APP.with(|slot| {
+            let slot = slot.try_borrow().ok()?;
+            let a = slot.as_ref()?;
+            (a.main == hw
+                && (a.page == 22 || (a.page == setup::PAGE && w == setup::MICROSOFT))
+                && !a.demo
+                && a.current.is_none()
+                && IsWindowEnabled(hw) != 0)
+                .then(|| (a.cfg.zh(), a.cfg.theme))
+        });
+        if let Some((zh, theme)) = language {
+            if w == 69 {
+                let result = glossary::edit(hw, zh, theme);
+                APP.with(|slot| {
+                    if let Some(a) = slot.borrow_mut().as_mut() {
+                        match result {
+                            Ok(Some(book)) => {
+                                a.service.cancel();
+                                a.service.cache.set_glossary(book);
+                                a.notice = t(zh, "术语库已保存", "Glossary saved").into();
+                            }
+                            Ok(None) => (),
+                            Err(message) => a.notice = message,
+                        }
+                        redraw(hw);
+                    }
+                });
+                return 0;
+            }
+            let from_setup = w == setup::MICROSOFT;
+            let choice = provider_dialog::open(hw, zh, theme, w == 67 || from_setup);
+            APP.with(|slot| {
+                if let Some(a) = slot.borrow_mut().as_mut() {
+                    if a.configure(choice) && from_setup && a.setup_job.is_none() {
+                        a.start_setup(setup::Mode::Ocr);
+                    }
+                }
+            });
+        }
+        return 0;
+    }
+    if matches!(msg, WM_HOTKEY | TRAY | DO) && IsWindowEnabled(hw) == 0 {
+        return 0;
+    }
+    // Identify the desktop window even before APP is initialized. The capture
+    // overlay shares this class and must keep its borderless popup behaviour.
+    if matches!(
+        msg,
+        WM_NCCALCSIZE | WM_NCHITTEST | WM_GETMINMAXINFO | WM_NCACTIVATE
+    ) && GetWindowLongW(hw, GWL_STYLE) as u32 & WS_THICKFRAME != 0
+    {
+        match msg {
+            WM_NCCALCSIZE => return 0,
+            WM_NCHITTEST => return frame_hit(hw, l) as isize,
+            WM_NCACTIVATE => return DefWindowProcW(hw, msg, w, -1),
+            WM_GETMINMAXINFO if l != 0 => {
+                if let Some(m) = monitor_info(MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST)) {
+                    let info = &mut *(l as *mut MINMAXINFO);
+                    let work = m.rcWork;
+                    info.ptMaxPosition.x = work.left - m.rcMonitor.left;
+                    info.ptMaxPosition.y = work.top - m.rcMonitor.top;
+                    info.ptMaxSize.x = work.right - work.left;
+                    info.ptMaxSize.y = work.bottom - work.top;
+                    let min = normal_bounds(work, 72);
+                    info.ptMinTrackSize.x = min.right - min.left;
+                    info.ptMinTrackSize.y = min.bottom - min.top;
+                    return 0;
+                }
+            }
+            _ => {}
+        }
+    }
     if msg == WM_ACTIVATEAPP && w == 0 {
         APP.with(|slot| {
             if let Ok(a) = slot.try_borrow() {
@@ -636,27 +1203,14 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, w: usize, l: isize) -> isize 
             if hw != app.main {
                 return false;
             }
-            let mut info: MONITORINFO = zeroed();
-            info.cbSize = std::mem::size_of_val(&info) as u32;
-            if GetMonitorInfoW(
-                MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST),
-                &mut info,
-            ) == 0
-            {
+            let Some(info) = monitor_info(MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST))
+            else {
                 return false;
-            }
+            };
             let work = info.rcWork;
-            let mut frame = rect(0, 0, 0, 0);
-            let style = GetWindowLongW(hw, GWL_STYLE) as u32;
-            AdjustWindowRectExForDpi(&mut frame, style, 0, 0, dpi);
-            let extra_w = frame.right - frame.left;
-            let extra_h = frame.bottom - frame.top;
-            app.scale = (dpi as f32 / 96.)
-                .min((work.right - work.left - extra_w) as f32 / ui::W as f32)
-                .min((work.bottom - work.top - extra_h) as f32 / ui::H as f32)
-                .clamp(0.65, 3.);
-            let client = scaled(rect(0, 0, ui::W, ui::H), app.scale);
-            let (width, height) = (client.right + extra_w, client.bottom + extra_h);
+            let normal = normal_bounds(work, dpi);
+            let bounds = if IsZoomed(hw) != 0 { work } else { normal };
+            let (width, height) = (bounds.right - bounds.left, bounds.bottom - bounds.top);
             let x = suggested.left.min(work.right - width).max(work.left);
             let y = suggested.top.min(work.bottom - height).max(work.top);
             SetWindowPos(
@@ -677,6 +1231,9 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, w: usize, l: isize) -> isize 
     }
     if msg == WM_SHOWWINDOW || msg == WM_SIZE {
         PostMessageW(hw, WM_APP + 18, 0, 0);
+        if msg == WM_SIZE && w != SIZE_MINIMIZED as usize {
+            redraw(hw);
+        }
     }
     if msg == WM_APP + 18 {
         APP.with(|slot| {
@@ -704,6 +1261,15 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, w: usize, l: isize) -> isize 
                 if let Some(app) = a.as_mut() {
                     let mut r: RECT = zeroed();
                     GetClientRect(hw, &mut r);
+                    if r.right <= 0 || r.bottom <= 0 {
+                        return;
+                    }
+                    if hw == app.main {
+                        app.fit_viewport(r.right, r.bottom);
+                        if app.paint_meters(dc, ps.rcPaint) {
+                            return;
+                        }
+                    }
                     if let Ok(buf) = Image::new(r.right, r.bottom) {
                         if hw == app.main {
                             app.draw(buf.dc)
@@ -729,15 +1295,19 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, w: usize, l: isize) -> isize 
             | WM_KEYUP
             | WM_SYSKEYDOWN
             | WM_LBUTTONDOWN
+            | WM_LBUTTONDBLCLK
             | WM_LBUTTONUP
             | MOUSE_LEAVE
             | WM_MOUSEMOVE
             | WM_MOUSEWHEEL
+            | WM_TIMER
             | WM_RBUTTONDOWN
+            | WM_CAPTURECHANGED
             | WM_DISPLAYCHANGE
             | TRAY
             | DO
             | service::READY
+            | setup::DONE
     ) {
         APP.with(|s| {
             if let Ok(mut slot) = s.try_borrow_mut() {
@@ -763,8 +1333,10 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
         PostMessageW(prev, DO, 11, 0);
         return Ok(());
     }
+    let _fonts = fonts::PrivateFonts::load();
     let instance = GetModuleHandleW(null());
     let wc = WNDCLASSW {
+        style: CS_DBLCLKS,
         lpfnWndProc: Some(proc),
         hInstance: instance,
         lpszClassName: class.as_ptr(),
@@ -774,20 +1346,22 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
     if RegisterClassW(&wc) == 0 {
         return Err("Window class unavailable".into());
     }
-    let scale = (GetDpiForSystem() as f32 / 96.)
-        .min((GetSystemMetrics(SM_CYSCREEN) - 95) as f32 / ui::H as f32)
-        .min((GetSystemMetrics(SM_CXSCREEN) - 32) as f32 / ui::W as f32)
-        .clamp(0.65, 3.0);
-    let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
-    let mut bounds = scaled(rect(0, 0, ui::W, ui::H), scale);
-    AdjustWindowRectExForDpi(&mut bounds, style, 0, 0, GetDpiForSystem());
+    let work = monitor_info(MonitorFromPoint(
+        POINT { x: 0, y: 0 },
+        MONITOR_DEFAULTTOPRIMARY,
+    ))
+    .ok_or("Cannot determine monitor work area")?
+    .rcWork;
+    let bounds = normal_bounds(work, GetDpiForSystem());
+    let scale = fit_scale(bounds.right - bounds.left, bounds.bottom - bounds.top);
+    let style = WS_OVERLAPPEDWINDOW;
     let main = CreateWindowExW(
         0,
         class.as_ptr(),
         title.as_ptr(),
         style,
-        CW_USEDEFAULT,
-        CW_USEDEFAULT,
+        bounds.left,
+        bounds.top,
         bounds.right - bounds.left,
         bounds.bottom - bounds.top,
         null_mut(),
@@ -812,16 +1386,32 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
     if main.is_null() || layer.is_null() {
         return Err("Cannot create Gloside windows".into());
     }
+    style_frame(main);
     let logo = brand::icon((38. * scale).round() as i32);
     let small = brand::icon(GetSystemMetrics(SM_CXSMICON));
     SendMessageW(main, WM_SETICON, ICON_SMALL as _, small as isize);
     SendMessageW(main, WM_SETICON, ICON_BIG as _, logo as isize);
     let (service, inbox) = Service::start(main as isize);
     let mut cfg = Settings::load();
+    if demo {
+        cfg.microsoft = false;
+    }
+    service.cache.set(cfg.cache);
+    service.gpu.store(cfg.mt, Ordering::Relaxed);
+    service.idle.store(cfg.idle, Ordering::Relaxed);
+    if cfg.microsoft {
+        service.set_microsoft(true);
+    }
     let mut notice = String::new();
     if !demo {
+        match glossary::load(cfg.zh()) {
+            Ok(book) => service.cache.set_glossary(book),
+            Err(message) => notice = message,
+        }
         let shared = service.clone();
-        if let Err(e) = bridge::listen(move |lines, en| shared.browser(lines, en)) {
+        if let Err(e) = bridge::listen(shared.cache.clone(), move |lines, en, epoch| {
+            shared.browser_at(lines, en, epoch)
+        }) {
             notice = e;
         }
         for i in 0..cfg.keys.len() {
@@ -839,9 +1429,11 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
         cfg.english = false;
         notice = "Demo · Synthetic image only".into()
     }
-    service.gpu.store(cfg.mt, Ordering::Relaxed);
-    service.cache.set(cfg.cache);
-    service.idle.store(cfg.idle, Ordering::Relaxed);
+    let page = if !demo && !cfg.setup_seen {
+        setup::PAGE
+    } else {
+        20
+    };
     APP.with(|s| {
         *s.borrow_mut() = Some(App {
             main,
@@ -852,16 +1444,25 @@ unsafe fn desktop(demo: bool) -> Result<(), String> {
             current: None,
             record: None,
             buttons: Vec::new(),
-            focus: 1,
+            focus: if page == setup::PAGE {
+                setup::OFFLINE
+            } else {
+                1
+            },
             notice,
             devices: (None, None),
             metrics: Default::default(),
-            page: 20,
+            page,
             hover: None,
             keyboard: false,
-            logo,
+            license_page: 0,
+            reading_mode: 0,
+            slide: 0,
+            viewport: (ui::W, ui::H),
             scale,
             demo,
+            setup_job: None,
+            setup_feedback: None,
         })
     });
     tray(main, NIM_ADD);
@@ -908,6 +1509,178 @@ fn main() {
 mod integration {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn fit_work_area() {
+        for (w, h, dpi) in [
+            (800, 600, 120),
+            (1024, 720, 144),
+            (1920, 1040, 120),
+            (3840, 2100, 192),
+        ] {
+            let work = rect(-w, 48, w, h);
+            let r = normal_bounds(work, dpi);
+            assert!(r.left >= work.left && r.right <= work.right);
+            assert!(r.top >= work.top && r.bottom <= work.bottom);
+            assert!((r.left + r.right - work.left - work.right).abs() <= 1);
+            assert!((r.top + r.bottom - work.top - work.bottom).abs() <= 1);
+        }
+    }
+    #[test]
+    #[ignore = "renders the native desktop offscreen without loading translation models"]
+    fn desktop_layout() {
+        let _fonts = fonts::PrivateFonts::load();
+        unsafe {
+            let (service, inbox) = Service::start(0);
+            let mut app = App {
+                main: null_mut(),
+                layer: null_mut(),
+                cfg: Settings::from_json(&serde_json::json!({"toEnglish":false})),
+                service,
+                inbox,
+                current: None,
+                record: None,
+                buttons: vec![],
+                focus: 1,
+                notice: String::new(),
+                devices: (None, None),
+                metrics: Default::default(),
+                page: 20,
+                hover: None,
+                keyboard: false,
+                license_page: 0,
+                reading_mode: 0,
+                slide: 0,
+                viewport: (ui::W, ui::H),
+                scale: 1.,
+                demo: true,
+                setup_job: None,
+                setup_feedback: None,
+            };
+            let output = std::env::var_os("GLOSIDE_SAMPLE_OUTPUT").map(std::path::PathBuf::from);
+            if let Some(dir) = &output {
+                std::fs::create_dir_all(dir).unwrap();
+            }
+            for (w, h) in [
+                (ui::W, ui::H),
+                (784, 584),
+                (1290, 865),
+                (1536, 864),
+                (1032, 900),
+            ] {
+                app.fit_viewport(w, h);
+                let canvas = Image::new(w, h).unwrap();
+                for theme in 0..3 {
+                    app.cfg.theme = theme;
+                    for lang in [1, 2] {
+                        app.cfg.lang = lang;
+                        for page in 20..=setup::PAGE {
+                            app.page = page;
+                            app.cfg.setup_seen = page != setup::PAGE;
+                            if page == 22 || page == 20 {
+                                app.cfg.microsoft = true;
+                                app.draw(canvas.dc);
+                                if page == 22 {
+                                    for id in [66, 67, 68, 69] {
+                                        assert!(app.buttons.iter().any(|b| b.1 == id));
+                                    }
+                                    assert!(!app.buttons.iter().any(|b| matches!(b.1, 35 | 36)));
+                                }
+                                if let Some(dir) = &output {
+                                    if w == ui::W && h == ui::H {
+                                        GdiFlush();
+                                        std::fs::write(
+                                            dir.join(format!("ms-{theme}-{lang}-{page}.bmp")),
+                                            canvas.bmp(),
+                                        )
+                                        .unwrap();
+                                    }
+                                }
+                                app.cfg.microsoft = false;
+                            }
+                            app.draw(canvas.dc);
+                            if page == setup::PAGE {
+                                for id in [setup::OFFLINE, setup::MICROSOFT, setup::LATER] {
+                                    assert!(app.buttons.iter().any(|(_, action)| *action == id));
+                                }
+                            }
+                            let color = ui::palette::PALETTES[theme].frame;
+                            for (x, y) in [(w / 2, 0), (w / 2, h - 1), (0, h / 2), (w - 1, h / 2)] {
+                                assert_eq!(
+                                    GetPixel(canvas.dc, x, y),
+                                    color,
+                                    "missing outer border at {x},{y}"
+                                );
+                            }
+                            if page == 22 && lang == 1 {
+                                let (view, scale) = (app.viewport, app.scale);
+                                let sx = |x: i32| {
+                                    ((x + (view.0 - ui::W) / 2) as f32 * scale).round() as i32
+                                };
+                                let sy = |y: i32| {
+                                    ((y + (view.1 - ui::H) / 2) as f32 * scale).round() as i32
+                                };
+                                let p = &ui::palette::PALETTES[theme];
+                                assert_eq!(GetPixel(canvas.dc, sx(925), sy(462)), p.primary_text);
+                                app.cfg.cache = true;
+                                app.draw(canvas.dc);
+                                assert_eq!(GetPixel(canvas.dc, sx(949), sy(462)), p.primary_text);
+                                assert_eq!(GetPixel(canvas.dc, sx(925), sy(462)), p.main);
+                                if let Some(dir) = &output {
+                                    if theme == 0 && (w == ui::W || w == 1290) && h <= 865 {
+                                        std::fs::write(
+                                            dir.join(format!("switch-on-{w}.bmp")),
+                                            canvas.bmp(),
+                                        )
+                                        .unwrap();
+                                    }
+                                }
+                                app.cfg.cache = false;
+                                app.draw(canvas.dc);
+                            }
+                            if let Some(dir) = &output {
+                                if w == ui::W && h == ui::H {
+                                    GdiFlush();
+                                    std::fs::write(
+                                        dir.join(format!("ui-{theme}-{lang}-{page}.bmp")),
+                                        canvas.bmp(),
+                                    )
+                                    .unwrap();
+                                }
+                            }
+                            if page == 20 {
+                                app.metrics =
+                                    ["12.3%", "12345 MiB", "100.0%", "1234 MiB"].map(String::from);
+                                assert!(app.paint_meters(canvas.dc, app.meter_bounds()));
+                                let partial = canvas.bmp();
+                                app.draw(canvas.dc);
+                                assert!(
+                                    partial == canvas.bmp(),
+                                    "meter refresh must match full draw"
+                                );
+                                app.metrics = Default::default();
+                            }
+                            for (i, (r, id)) in app.buttons.iter().enumerate() {
+                                assert!(
+                                    r.left >= 0 && r.top >= 0 && r.right <= w && r.bottom <= h,
+                                    "{w}x{h} page {page} button {id} out of bounds"
+                                );
+                                for (other, j) in &app.buttons[..i] {
+                                    assert!(
+                                        id != j
+                                            && (r.left >= other.right
+                                                || r.right <= other.left
+                                                || r.top >= other.bottom
+                                                || r.bottom <= other.top),
+                                        "{w}x{h} page {page} buttons {id} and {j} collide"
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     #[test]
     fn partial_preview_preserves_original_and_clears_failed_results() {
         unsafe {
@@ -963,6 +1736,43 @@ mod integration {
             );
         };
         // Exercise navigation and controls without changing saved settings.
+        let hit = |x: f32, y: f32| {
+            let scale = APP.with(|s| s.borrow().as_ref().unwrap().scale);
+            let mut point = POINT {
+                x: (x * scale) as i32,
+                y: (y * scale) as i32,
+            };
+            ClientToScreen(main, &mut point);
+            SendMessageW(
+                main,
+                WM_NCHITTEST,
+                0,
+                coords(point.x as isize & 0xffff, point.y as isize),
+            ) as u32
+        };
+        assert_eq!(hit(480., 40.), HTCAPTION);
+        assert_eq!(hit(234., 40.), HTCLIENT);
+        assert_eq!(hit(1., 1.), HTTOPLEFT);
+        for (theme, mode) in [(1, 1), (2, 2), (0, 0)] {
+            click_main(53 + mode);
+            click_main(57);
+            click_main(50 + theme);
+            APP.with(|slot| {
+                let state = slot.borrow();
+                let app = state.as_ref().unwrap();
+                assert_eq!(
+                    (app.cfg.theme, app.reading_mode, app.slide),
+                    (theme, mode, mode)
+                );
+            });
+        }
+        click_main(56);
+        APP.with(|slot| assert_eq!(slot.borrow().as_ref().unwrap().slide, 2));
+        click_main(58);
+        APP.with(|slot| assert_eq!(slot.borrow().as_ref().unwrap().slide, 0));
+        click_main(2);
+        APP.with(|slot| assert!(slot.borrow().as_ref().unwrap().cfg.english));
+        click_main(2);
         click_main(21);
         click_main(14);
         APP.with(|slot| assert_eq!(slot.borrow().as_ref().unwrap().record, Some(2)));
@@ -978,6 +1788,11 @@ mod integration {
             assert_eq!(a.cfg.lang, 1);
             assert!(!a.cfg.ocr && a.cfg.mt && a.record.is_none());
         });
+        click_main(23);
+        click_main(65);
+        APP.with(|slot| assert_eq!(slot.borrow().as_ref().unwrap().license_page, 1));
+        click_main(64);
+        click_main(22);
         click_main(34);
         click_main(20);
         UpdateWindow(main);
@@ -1079,6 +1894,49 @@ mod integration {
             assert!(std::time::Instant::now() < until, "Preview timed out");
             std::thread::sleep(Duration::from_millis(20));
         }
+        click_tool(Action::CopyText);
+        APP.with(|slot| {
+            let a = slot.borrow();
+            let o = a.as_ref().unwrap().current.as_ref().unwrap();
+            assert!(o.copy_choices);
+            assert!(o
+                .copy_content(Action::CopySource)
+                .unwrap()
+                .contains("Open settings"));
+            assert_eq!(
+                o.copy_content(Action::CopyTranslation)
+                    .unwrap()
+                    .lines()
+                    .count(),
+                5
+            );
+        });
+        click_tool(Action::Back);
+        assert_eq!(ticket(), started);
+        click_tool(Action::Panel);
+        UpdateWindow(layer);
+        let row = APP.with(|slot| {
+            slot.borrow()
+                .as_ref()
+                .unwrap()
+                .current
+                .as_ref()
+                .unwrap()
+                .first_text_row()
+        });
+        let y = (row.top + 2) as isize;
+        SendMessageW(layer, WM_LBUTTONDOWN, 1, coords(row.left as isize, y));
+        SendMessageW(layer, WM_MOUSEMOVE, 1, coords((row.right - 1) as isize, y));
+        SendMessageW(layer, WM_LBUTTONUP, 0, coords((row.right - 1) as isize, y));
+        APP.with(|slot| {
+            let a = slot.borrow();
+            let o = a.as_ref().unwrap().current.as_ref().unwrap();
+            let copied = o.selected_text().unwrap();
+            assert!(!copied.is_empty() && o.lines[0].1.starts_with(&copied));
+            assert!(!o.dragging_text());
+        });
+        assert_ne!(GetCapture(), layer);
+        click_tool(Action::Panel);
         click_tool(Action::View(View::Replacement));
         APP.with(|slot| {
             let a = slot.borrow();
@@ -1089,6 +1947,64 @@ mod integration {
             assert_eq!((original.w, original.h), (replaced.w, replaced.h));
             assert_ne!(original.bmp(), replaced.bmp());
         });
+        // Reverse an English-only selection, then recover from the empty
+        // result without recapturing the desktop or changing preferences.
+        for reverse in [true, false] {
+            let chip = APP.with(|slot| {
+                slot.borrow()
+                    .as_ref()
+                    .unwrap()
+                    .current
+                    .as_ref()
+                    .unwrap()
+                    .direction_rect()
+            });
+            SendMessageW(
+                layer,
+                WM_LBUTTONDOWN,
+                1,
+                coords(
+                    ((chip.left + chip.right) / 2) as isize,
+                    ((chip.top + chip.bottom) / 2) as isize,
+                ),
+            );
+            APP.with(|slot| {
+                let app = slot.borrow();
+                let app = app.as_ref().unwrap();
+                let o = app.current.as_ref().unwrap();
+                assert!(!app.cfg.english && o.to_english == reverse);
+                assert!(o.active_image().is_none() && o.replacement.is_none());
+                assert!(!o.can_reverse());
+            });
+            loop {
+                while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
+                    TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if APP.with(|slot| {
+                    slot.borrow()
+                        .as_ref()
+                        .unwrap()
+                        .current
+                        .as_ref()
+                        .unwrap()
+                        .can_reverse()
+                }) {
+                    break;
+                }
+                assert!(std::time::Instant::now() < until, "Reverse timed out");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            APP.with(|slot| {
+                let app = slot.borrow();
+                let o = app.as_ref().unwrap().current.as_ref().unwrap();
+                assert_eq!(o.lines.len(), if reverse { 0 } else { 5 });
+                if !reverse {
+                    assert_eq!(o.view, View::Replacement);
+                }
+            });
+        }
+        let started = ticket();
         SendMessageW(layer, WM_KEYDOWN, 50, 0);
         assert_eq!(ticket(), started);
         SendMessageW(layer, WM_KEYDOWN, 9, 0);
@@ -1112,8 +2028,43 @@ mod integration {
         SendMessageW(main, DO, 10, 0);
     }
     #[test]
+    #[ignore = "requires staged OCR worker and models"]
+    fn screenshot_text_uses_only_local_ocr() {
+        unsafe {
+            let _fonts = fonts::PrivateFonts::load();
+            let (service, inbox) = Service::start(0);
+            service.cache.set_microsoft(true);
+            let mut cfg = Settings::load();
+            cfg.microsoft = true;
+            let mut o = Overlay::new(sample().unwrap(), true);
+            o.manual = true;
+            o.select(rect(20, 18, 720, 330), &service, &cfg);
+            let (r, _) = o
+                .buttons()
+                .into_iter()
+                .find(|(_, a)| *a == Action::CopyText)
+                .unwrap();
+            assert_eq!(o.hit_test(r.left + 5, r.top + 5), Some(Action::CopyText));
+            o.extract_text(&service, &cfg);
+            let id = o.ticket;
+            o.extract_text(&service, &cfg);
+            assert!(o.extracting && id == o.ticket);
+            let timeout = Duration::from_secs(50);
+            let Update::Extracted(ticket, answer) = inbox.recv_timeout(timeout).unwrap() else {
+                panic!("missing OCR")
+            };
+            assert_eq!(ticket, id);
+            assert_eq!(answer.unwrap(),"Open settings\r\nCheck for updates\r\nSave changes\r\nNetwork status\r\nPrivacy options");
+            assert!(matches!(
+                inbox.recv_timeout(timeout),
+                Ok(Update::Devices(Some(_), None))
+            ));
+        }
+    }
+    #[test]
     #[ignore = "requires staged models and the OCR worker next to the test binary"]
     fn synthetic_preview() {
+        let _fonts = fonts::PrivateFonts::load();
         unsafe {
             let mut cfg = Settings::load();
             cfg.lang = 1;
@@ -1148,7 +2099,6 @@ mod integration {
                 inbox.recv_timeout(Duration::from_secs(6)),
                 Ok(Update::Devices(None, None))
             ));
-            let logo = brand::icon(38);
             let mut app = App {
                 main: null_mut(),
                 layer: null_mut(),
@@ -1165,18 +2115,27 @@ mod integration {
                 page: 20,
                 hover: None,
                 keyboard: false,
-                logo,
+                license_page: 0,
+                reading_mode: 0,
+                slide: 0,
+                viewport: (ui::W, ui::H),
                 scale: 1.,
                 demo: true,
+                setup_job: None,
+                setup_feedback: None,
             };
             let buf = Image::new(ui::W, ui::H).unwrap();
             app.draw(buf.dc);
-            assert_eq!(app.buttons.len(), 9);
+            for id in [
+                0, 1, 2, 13, 21, 22, 50, 51, 52, 53, 54, 55, 56, 57, 61, 62, 63,
+            ] {
+                assert!(app.buttons.iter().any(|(_, action)| *action == id));
+            }
             for scale in [0.8, 1., 1.25, 1.5, 2.] {
                 app.scale = scale;
                 let bounds = scaled(rect(0, 0, ui::W, ui::H), scale);
                 let canvas = Image::new(bounds.right, bounds.bottom).unwrap();
-                for page in 20..=22 {
+                for page in 20..=23 {
                     app.page = page;
                     app.draw(canvas.dc);
                     for (i, (r, id)) in app.buttons.iter().enumerate() {
@@ -1202,11 +2161,22 @@ mod integration {
             if let Some(dir) = std::env::var_os("GLOSIDE_SAMPLE_OUTPUT") {
                 let d = std::path::PathBuf::from(dir);
                 std::fs::create_dir_all(&d).unwrap();
+                let now = std::time::Instant::now();
+                for _ in 0..30 {
+                    app.draw(buf.dc);
+                    GdiFlush();
+                }
+                eprintln!(
+                    "draw ms {:.3}, {} {}",
+                    now.elapsed().as_secs_f64() * 1000. / 30.,
+                    fonts::label_face(buf.dc, false, true).name,
+                    fonts::label_face(buf.dc, true, true).name
+                );
                 std::fs::write(d.join("settings.bmp"), buf.bmp()).unwrap();
                 std::fs::write(d.join("preview.bmp"), frame.bmp()).unwrap();
                 for lang in [1, 2] {
                     app.cfg.lang = lang;
-                    for page in 20..=22 {
+                    for page in 20..=23 {
                         app.page = page;
                         app.draw(buf.dc);
                         std::fs::write(d.join(format!("ui-{lang}-{page}.bmp")), buf.bmp()).unwrap();
@@ -1215,13 +2185,10 @@ mod integration {
                 app.cfg.lang = 1;
                 app.page = 20;
                 app.scale = 1.5;
-                app.logo = brand::icon(57);
                 let high = Image::new(ui::W * 3 / 2, ui::H * 3 / 2).unwrap();
                 app.draw(high.dc);
                 std::fs::write(d.join("ui-high.bmp"), high.bmp()).unwrap();
-                DestroyIcon(app.logo);
             }
-            DestroyIcon(logo);
         }
     }
 }

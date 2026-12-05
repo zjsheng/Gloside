@@ -3,13 +3,19 @@
 pub fn should_translate(text: &str, english: bool) -> bool {
     let text = text.trim();
     let mut han = 0;
+    let mut leading_han = 0;
     let mut latin = 0;
-    for ch in text.chars() {
+    for (index, ch) in text.chars().enumerate() {
         match ch {
             '\u{3400}'..='\u{4dbf}'
             | '\u{4e00}'..='\u{9fff}'
             | '\u{f900}'..='\u{faff}'
-            | '\u{20000}'..='\u{2fa1f}' => han += 1,
+            | '\u{20000}'..='\u{2fa1f}' => {
+                han += 1;
+                if index == leading_han {
+                    leading_han += 1;
+                }
+            }
             'a'..='z' | 'A'..='Z' | 'Ａ'..='Ｚ' | 'ａ'..='ｚ' => latin += 1,
             _ => {}
         }
@@ -18,7 +24,9 @@ pub fn should_translate(text: &str, english: bool) -> bool {
     // A Han character typically carries more information than a Latin letter.
     // Prefer translating ambiguous mixed lines over losing a useful label.
     if english {
-        han > 0 && latin <= 4 * han
+        // A short Chinese action can precede a long Latin product name.
+        // Keep the ratio test for English sentences with a Chinese suffix.
+        han > 0 && (latin <= 4 * han || leading_han >= 2)
     } else {
         latin > 0 && latin >= 2 * han && !shortcut(text)
     }
@@ -112,6 +120,26 @@ mod tests {
         }
     }
 
+    #[test]
+    fn chinese_actions_with_latin_product_names() {
+        for s in [
+            "打开 Windows Update",
+            "下载 Visual Studio Code",
+            "启动PowerShell",
+            "安装 Microsoft Edge",
+        ] {
+            assert!(should_translate(s, true), "{s}");
+        }
+        for s in [
+            "Windows Update",
+            "Manage your account 中文",
+            "Ctrl+Shift+S",
+            r"D:\GameDot",
+            "2026-12-31",
+        ] {
+            assert!(!should_translate(s, true), "{s}");
+        }
+    }
     #[test]
     fn skip_only_standalone_bindings() {
         for s in [

@@ -16,6 +16,22 @@ chrome.action.onClicked.addListener(async (tab) => {
   }
 });
 
+const validProvider = value => value === "offline" || value === "microsoft";
+
+chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type !== "provider" || sender.id !== chrome.runtime.id ||
+      !sender.tab || sender.frameId !== 0) return false;
+  async function query() {
+    try {
+      const reply = await chrome.runtime.sendNativeMessage("com.gloside.translate", {type:"provider"});
+      if (validProvider(reply?.provider)) return respond({provider:reply.provider});
+    } catch { /* Missing bridge or desktop app. */ }
+    respond({error:"host"});
+  }
+  void query();
+  return true;
+});
+
 // Each top-level document owns a connection. Jobs are sequential within a
 // connection, so replies can never be consumed by another document or batch.
 chrome.runtime.onConnect.addListener((page) => {
@@ -38,9 +54,9 @@ chrome.runtime.onConnect.addListener((page) => {
 
   page.onDisconnect.addListener(() => finish());
   page.onMessage.addListener((message) => {
-    const { lines, to_english } = message ?? {};
+    const { lines, to_english, provider } = message ?? {};
     if (closed) return;
-    if (pending || typeof to_english !== "boolean" || !Array.isArray(lines) ||
+    if (pending || !validProvider(provider) || typeof to_english !== "boolean" || !Array.isArray(lines) ||
         !lines.length || lines.length > 8 || lines.some(s => typeof s !== "string" ||
           !s.trim() || /[\r\n]/.test(s)) || lines.join("").length > 1500) {
       return finish("invalid");
@@ -54,6 +70,7 @@ chrome.runtime.onConnect.addListener((page) => {
         });
         host.onMessage.addListener((reply) => {
           if (closed) return;
+          if (reply?.error === "provider_changed") return finish("provider_changed");
           const answers = reply?.translations;
           if (!pending || reply?.error || !Array.isArray(answers) ||
               answers.length !== pending || answers.some(t => typeof t !== "string" || !t.trim())) {
@@ -64,7 +81,7 @@ chrome.runtime.onConnect.addListener((page) => {
         });
       }
       pending = lines.length;
-      host.postMessage({ lines, to_english });
+      host.postMessage({ lines, to_english, provider });
     } catch { finish("host"); }
   });
 });

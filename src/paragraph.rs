@@ -13,7 +13,75 @@ fn list_item(s: &str) -> bool {
     }
     let rest = s.trim_start_matches(['(', '（', '[']);
     let tail = rest.trim_start_matches(|c: char| c.is_ascii_digit() || ('０'..='９').contains(&c));
-    tail.len() != rest.len() && tail.starts_with(['.', '、', ')', '）', ']', ':', '：', '．'])
+    tail.len() != rest.len()
+        && (tail.starts_with(['、', ')', '）', ']'])
+            || tail
+                .strip_prefix(['.', ':', '：', '．'])
+                .is_some_and(|after| {
+                    !after.starts_with(|c: char| c.is_ascii_digit() || ('０'..='９').contains(&c))
+                }))
+}
+
+/// Split long Chinese passages for inference, retaining every source character.
+/// Strong punctuation wins over a clause break. Never cut arbitrarily through
+/// a date, list prefix, quoted title, or Latin identifier to reach a fixed size.
+pub fn clauses(text: &str) -> Vec<String> {
+    fn split(s: &str, out: &mut Vec<String>) {
+        let n = s.chars().count();
+        if n > 36 {
+            let mut depth = 0usize;
+            let mut best = None;
+            for (i, (byte, ch)) in s.char_indices().enumerate() {
+                match ch {
+                    '(' | '（' | '「' | '『' | '【' | '[' | '“' | '《' => depth += 1,
+                    ')' | '）' | '」' | '』' | '】' | ']' | '”' | '》' => {
+                        depth = depth.saturating_sub(1)
+                    }
+                    _ => {}
+                }
+                let end = byte + ch.len_utf8();
+                if depth != 0 || i + 1 < 8 || n - i - 1 < 8 {
+                    continue;
+                }
+                let soft = match ch {
+                    '。' | '！' | '？' | '；' | ';' => false,
+                    '，' | ','
+                        if n >= 80
+                            && !(s[..byte].ends_with(|c: char| c.is_ascii_digit())
+                                && s[end..].starts_with(|c: char| c.is_ascii_digit())) =>
+                    {
+                        true
+                    }
+                    _ => continue,
+                };
+                // Keep a leading date or numbered date with its predicate.
+                let prefix = &s[..byte];
+                if soft
+                    && prefix
+                        .chars()
+                        .filter(|c| ('\u{3400}'..='\u{9fff}').contains(c))
+                        .take(6)
+                        .count()
+                        < 6
+                {
+                    continue;
+                }
+                let cut = (soft, n.abs_diff(2 * (i + 1)), end);
+                if best.is_none_or(|old| cut < old) {
+                    best = Some(cut);
+                }
+            }
+            if let Some((_, _, end)) = best {
+                split(&s[..end], out);
+                split(&s[end..], out);
+                return;
+            }
+        }
+        out.push(s.to_owned());
+    }
+    let mut out = Vec::new();
+    split(text, &mut out);
+    out
 }
 
 fn continuation(a: &Block, b: &Block, english: bool) -> bool {
@@ -27,9 +95,11 @@ fn continuation(a: &Block, b: &Block, english: bool) -> bool {
     if h.min(nh) <= 0
         || h.min(nh) * 10 < scale * 7
         || gap * 3 < -scale
-        || gap * 2 > scale
+        // Chinese body text often has 1.6–1.75 line spacing. The other
+        // list, alignment and minimum prose checks still apply.
+        || gap > if english { scale * 3 / 4 } else { scale / 2 }
         || w < h * 6
-        || nw < nh * 2
+        || nw < if english { nh } else { nh * 2 }
         || ((x - nx).abs() * 2 > scale && (x + r - nx - nr).abs() > scale)
         || (r.min(nr) - x.max(nx)) * 4 < w.min(nw) * 3
     {
@@ -39,14 +109,17 @@ fn continuation(a: &Block, b: &Block, english: bool) -> bool {
     if first.is_empty()
         || next.is_empty()
         || first.ends_with(['.', '!', '?', '。', '？', '！', ':', '：', ';', '；', '…'])
-        || list_item(first)
+        || (!english && list_item(first))
         || list_item(next)
         || !next.chars().any(char::is_alphabetic)
     {
         return false;
     }
     // A very short final line is plausible if it closes the sentence.
-    if nw * 2 < w && !next.ends_with(['.', '!', '?', '。', '？', '！']) {
+    if nw * 2 < w
+        && !next.ends_with(['.', '!', '?', '。', '？', '！'])
+        && !(english && w >= 20 * h && list_item(first) && (x - nx).abs() * 2 <= scale)
+    {
         return false;
     }
     if english {
@@ -71,6 +144,9 @@ fn separator(a: &str, b: &str, english: bool) -> &'static str {
             ',', '.', '!', '?', ')', ';', ':', '，', '。', '、', '！', '？',
         ])
         || (english
+            && a.ends_with(|c: char| c.is_ascii_digit())
+            && b.starts_with(|c: char| c.is_ascii_digit()))
+        || (english
             && !(a.ends_with(|c: char| c.is_ascii_alphanumeric())
                 && b.starts_with(|c: char| c.is_ascii_alphanumeric())))
     {
@@ -81,6 +157,11 @@ fn separator(a: &str, b: &str, english: bool) -> &'static str {
 }
 
 pub fn group(blocks: Vec<Block>, english: bool) -> Vec<Block> {
+    // An indented list can have the same line spacing as body text. Repeated
+    // short, separate rows are independent labels even without punctuation.
+    if crate::sidebar::is_list(blocks.iter().map(|b| b.rect)) {
+        return blocks;
+    }
     let mut out = Vec::with_capacity(blocks.len());
     let mut start = 0;
     while start < blocks.len() {
@@ -118,6 +199,7 @@ pub fn group(blocks: Vec<Block>, english: bool) -> Vec<Block> {
             {
                 break;
             }
+            paragraph.text.truncate(paragraph.text.trim_end().len());
             paragraph.text.push_str(sep);
             paragraph.text.push_str(next.text.trim());
             paragraph.rect = bounds;
@@ -171,6 +253,62 @@ mod tests {
         );
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].text, "在同一台电脑上可以使用多种不同的翻译工具。");
+    }
+
+    #[test]
+    fn chinese_numbered_paragraphs_keep_dates_and_short_tails() {
+        let lines = vec![
+            line([18, 303, 736, 319], "1、请在截止日期前更新资料并选择其他"),
+            line([17, 328, 152, 345], "提交方式。"),
+            line([17, 365, 635, 380], "2、此项应保留为单独的一段。"),
+            line(
+                [17, 401, 738, 416],
+                "3、如需继续使用服务，请于【2026年12月31日】之",
+            ),
+            line(
+                [17, 426, 738, 441],
+                "前提交相关材料。通过审核后，账号仍可重新上",
+            ),
+            line(
+                [18, 450, 737, 468],
+                "线，详细安排另行通知，预计结束时间为2027年1月 1 ",
+            ),
+            line([19, 477, 458, 493], " 2日。"),
+            line([18, 512, 736, 528], "4、请按最新的操作指引完成全部任"),
+            line([17, 538, 507, 554], "务；如有疑问请及时与我们联系。"),
+        ];
+        let result = group(lines, true);
+        assert_eq!(result.len(), 4);
+        assert_eq!(result[0].rect, [17, 303, 736, 345]);
+        assert!(result[2].text.contains("之前提交"));
+        assert!(result[2].text.contains("重新上线"));
+        assert!(result[2].text.ends_with("1月 12日。"));
+        assert!(result[3].text.contains("任务；"));
+    }
+
+    #[test]
+    fn clauses_keep_dates_prefixes_and_quoted_punctuation_intact() {
+        let text = "1、2027年1月12日起，请按「审核，提交」流程操作，确认资料无误后即可上传。下一次现场服务将于【2027年2月20日】开放预约，请提前做好准备。";
+        let parts = clauses(text);
+        assert!(parts.len() >= 2);
+        assert!(parts[0].starts_with("1、2027年1月12日起，请按「审核，提交」"));
+        assert!(parts.iter().any(|p| p.contains("【2027年2月20日】")));
+        assert_eq!(parts.concat(), text);
+        assert!(parts.iter().all(|p| p.chars().count() >= 8));
+        let sentence =
+            "为了确保每位参与者都有充足时间核对个人资料，系统会在规定日期之前通过邮件提醒大家。";
+        assert_eq!(clauses(sentence), vec![sentence]);
+        let long = format!(
+            "{}，{}。",
+            sentence.trim_end_matches('。'),
+            sentence.trim_end_matches('。')
+        );
+        let split = clauses(&long);
+        assert_eq!(split.len(), 2);
+        assert_eq!(split.concat(), long);
+        for label in ["3、查看详情", "预计费用为1,200.50元。", "无需更新。"] {
+            assert_eq!(clauses(label), vec![label]);
+        }
     }
 
     #[test]

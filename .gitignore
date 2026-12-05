@@ -7,6 +7,8 @@
 *.pfx
 *.p12
 credentials*.json
+glossary.json
+glossary.tmp
 secrets*.json
 *.local.json
 *.log
@@ -31,3 +33,11 @@ __pycache__/
 *.zip
 /models/
 /runtimes/
+
+# Third-party font binaries are staged only for local builds and packages.
+*.ttf
+*.otf
+*.ttc
+*.woff
+*.woff2
+term-packs/

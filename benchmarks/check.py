@@ -16,6 +16,8 @@ def check(condition, label):
 docs = [(base.parent / name).read_text(encoding="utf-8") for name in ("README.md", "README.zh-CN.md")]
 for doc in docs:
     for link in re.findall(r"\]\(([^)#]+)\)", doc):
+        if link.startswith(("https://", "http://")):
+            continue
         check((base.parent / link).is_file(), link)
 tables = [[line for line in doc.splitlines() if line.startswith("| ") and line.count("|") > 5] for doc in docs]
 check(tables[0][1:6] == tables[1][1:6] and tables[0][7:] == tables[1][7:], "table parity")

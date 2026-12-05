@@ -1,0 +1,134 @@
+{
+  "logo": "<rect x=\"0\" y=\"0\" width=\"40\" height=\"40\" rx=\"12\" fill=\"var(--logo)\"/><path fill=\"#fffdf2\" d=\"M7.5 10q7-.7 11 3v18q-5-3.6-11-3Z\"/><path fill=\"var(--leaf)\" d=\"M21 13q4-3.7 11-3v17q-6-.6-11 4Z\"/><path fill=\"var(--logo)\" d=\"M20 11q6 2 8 0l-2 6-6 4Z\"/><path d=\"M28 3c.6 6 1.5 6.8 7 7.5-5.5 1-6.4 2-7 7.5-.8-5.6-1.6-6.5-7-7.5 5.4-.8 6-1.5 7-7.5Z\" fill=\"#fffdf2\"/>",
+  "styles": {
+    "swap": {
+      "color": "swap",
+      "stroke": 1.7,
+      "path": "<path d=\"M3 8h17l-4-4M21 16H4l4 4\"/>"
+    },
+    "kbd": {
+      "color": "nav",
+      "stroke": 1.7,
+      "path": "<rect x=\"2\" y=\"5\" width=\"20\" height=\"14\" rx=\"3\"/><path d=\"M6 9h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M6 12h.2m3.8 0h.2m3.8 0h.2m3.8 0h.2M8 15h8\"/>"
+    },
+    "gear": {
+      "color": "nav",
+      "stroke": 1.7,
+      "path": "<path d=\"m9 4 1-2h4l1 2 2 1 2-.3 2 3.4-1 2v3.8l1 2-2 3.4-2-.3-2 1-1 2h-4l-1-2-2-1-2 .3-2-3.4 1-2v-3.8l-1-2 2-3.4L7 5Z\"/><circle cx=\"12\" cy=\"12\" r=\"3.5\"/>"
+    },
+    "crop": {
+      "color": "primaryText",
+      "stroke": 1.55,
+      "path": "<path d=\"M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m4-10 9 3.7-4.2 1.7-1.7 4.4Z\"/>"
+    },
+    "screen": {
+      "color": "icon",
+      "stroke": 1.55,
+      "path": "<rect x=\"2\" y=\"3.5\" width=\"20\" height=\"14\" rx=\"2.5\"/><path d=\"M12 18v3m-4 0h8\"/>"
+    },
+    "cam": {
+      "color": "icon",
+      "stroke": 1.55,
+      "path": "<path d=\"M3 6.5h4l2-3h6l2 3h3a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8.5A2 2 0 0 1 3 6.5Z\"/><circle cx=\"12\" cy=\"13\" r=\"4\"/>"
+    },
+    "book": {
+      "color": "book",
+      "stroke": 1.7,
+      "path": "<path d=\"M12 6q-4-3-10-2v15q6-1 10 2 4-3 10-2V4q-6-1-10 2v15\"/>"
+    },
+    "leaf": {
+      "color": "nav",
+      "stroke": 1.8,
+      "path": "<path d=\"M4 19C0 7 14 5 21 3c-1 12-5 19-14 16M3 22l12-12\"/>"
+    },
+    "info": {
+      "color": "hint",
+      "stroke": 1.7,
+      "path": "<circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5m0-9v.5\"/>"
+    },
+    "prev": {
+      "color": "arrow",
+      "stroke": 1.7,
+      "path": "<path d=\"m14 6-6 6 6 6\"/>"
+    },
+    "next": {
+      "color": "arrow",
+      "stroke": 1.7,
+      "path": "<path d=\"m10 6 6 6-6 6\"/>"
+    },
+    "minus": {
+      "color": "window",
+      "stroke": 1.45,
+      "path": "<path d=\"M4 12h16\"/>"
+    },
+    "max": {
+      "color": "window",
+      "stroke": 1.45,
+      "path": "<rect x=\"5\" y=\"5\" width=\"14\" height=\"14\" rx=\"1.5\"/>"
+    },
+    "close": {
+      "color": "window",
+      "stroke": 1.45,
+      "path": "<path d=\"m5 5 14 14M5 19 19 5\"/>"
+    },
+    "sun": {
+      "color": "nav",
+      "stroke": 1.8,
+      "path": "<circle cx=\"12\" cy=\"12\" r=\"4\"/><path d=\"M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5\"/>"
+    },
+    "moon": {
+      "color": "nav",
+      "stroke": 1.8,
+      "path": "<path d=\"M21 13.4A9.3 9.3 0 0 1 10.6 3 9.3 9.3 0 1 0 21 13.4Z\"/>"
+    },
+    "footer": {
+      "color": "footer",
+      "stroke": 1.7,
+      "path": "<path d=\"M4 19C0 7 14 5 21 3c-1 12-5 19-14 16M3 22l12-12\"/>"
+    }
+  },
+  "colors": [
+    {
+      "swap": "#2a735f",
+      "nav": "#53675e",
+      "primaryText": "#ffffff",
+      "icon": "#316852",
+      "book": "#326e59",
+      "hint": "#617269",
+      "arrow": "#4f685c",
+      "window": "#4c5f56",
+      "footer": "#617269",
+      "logo": "#185e4c",
+      "leaf": "#b9e7cc",
+      "choice": "#165c45"
+    },
+    {
+      "swap": "#306ba2",
+      "nav": "#50627a",
+      "primaryText": "#ffffff",
+      "icon": "#375e8b",
+      "book": "#386897",
+      "hint": "#586d83",
+      "arrow": "#506b84",
+      "window": "#4f6175",
+      "footer": "#53677f",
+      "logo": "#245f9d",
+      "leaf": "#c2e4ff",
+      "choice": "#204f87"
+    },
+    {
+      "swap": "#9de1d3",
+      "nav": "#b3c5c8",
+      "primaryText": "#0d302d",
+      "icon": "#9dcfc7",
+      "book": "#92cfc0",
+      "hint": "#a3b6bb",
+      "arrow": "#b5ced3",
+      "window": "#adbec4",
+      "footer": "#a1b5bc",
+      "logo": "#266b61",
+      "leaf": "#9ee4d1",
+      "choice": "#a7edda"
+    }
+  ]
+}

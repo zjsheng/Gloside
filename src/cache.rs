@@ -10,8 +10,10 @@ const MAX_LINES: usize = 1024;
 pub struct Cache(Arc<Mutex<State>>);
 #[derive(Default)]
 struct State {
+    glossary: Arc<crate::glossary::Glossary>,
     epoch: usize,
     on: bool,
+    microsoft: bool,
     bytes: usize,
     count: usize,
     items: VecDeque<Entry>,
@@ -23,11 +25,48 @@ struct Entry {
     size: usize,
 }
 impl Cache {
+    pub fn glossary(&self) -> Arc<crate::glossary::Glossary> {
+        self.0.lock().unwrap().glossary.clone()
+    }
+    pub fn set_glossary(&self, glossary: crate::glossary::Glossary) {
+        let glossary = Arc::new(glossary);
+        crate::glossary::Glossary::warm(&glossary);
+        let mut state = self.0.lock().unwrap();
+        *state = State {
+            glossary,
+            epoch: state.epoch.wrapping_add(1),
+            microsoft: state.microsoft,
+            on: state.on,
+            ..Default::default()
+        };
+    }
+    // Work carries this epoch from submission, even when reuse is disabled.
+    // Change the destination and evict old translations in one critical section.
+    // Refreshing credentials for the same provider also starts a new epoch.
+    pub(crate) fn set_microsoft(&self, microsoft: bool) {
+        let mut state = self.0.lock().unwrap();
+        *state = State {
+            epoch: state.epoch.wrapping_add(1),
+            microsoft,
+            glossary: state.glossary.clone(),
+            on: state.on,
+            ..Default::default()
+        };
+    }
+    pub(crate) fn microsoft(&self, epoch: usize) -> Result<bool, String> {
+        let state = self.0.lock().unwrap();
+        if state.epoch != epoch {
+            return Err("Translation settings changed. Please retry.".into());
+        }
+        Ok(state.microsoft)
+    }
     pub fn set(&self, on: bool) {
         let mut state = self.0.lock().unwrap();
         if state.on != on {
             *state = State {
                 epoch: state.epoch.wrapping_add(1),
+                microsoft: state.microsoft,
+                glossary: state.glossary.clone(),
                 on,
                 ..Default::default()
             };
@@ -38,6 +77,10 @@ impl Cache {
     }
     pub fn epoch(&self) -> usize {
         self.0.lock().unwrap().epoch
+    }
+    pub(crate) fn provider_snapshot(&self) -> (usize, bool) {
+        let state = self.0.lock().unwrap();
+        (state.epoch, state.microsoft)
     }
     pub fn run(
         &self,

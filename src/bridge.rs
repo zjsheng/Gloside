@@ -28,7 +28,18 @@ use windows_sys::Win32::{
 
 const HOST: &str = "com.gloside.translate";
 const MAX_PACKET: usize = 128 * 1024;
-type Request = (Vec<String>, bool);
+enum Request {
+    Provider,
+    Translate(Vec<String>, bool, Option<bool>),
+}
+
+fn provider_name(microsoft: bool) -> &'static str {
+    if microsoft {
+        "microsoft"
+    } else {
+        "offline"
+    }
+}
 type ResultText<T> = Result<T, String>;
 
 fn allowed(manifest: &Value, origin: &str) -> bool {
@@ -46,6 +57,19 @@ fn allowed(manifest: &Value, origin: &str) -> bool {
 }
 
 fn request(v: &Value) -> ResultText<Request> {
+    if v.get("type").is_some() {
+        return if v == &json!({"type":"provider"}) {
+            Ok(Request::Provider)
+        } else {
+            Err("invalid request".into())
+        };
+    }
+    let expected = match v.get("provider") {
+        None => None,
+        Some(p) if p == "offline" => Some(false),
+        Some(p) if p == "microsoft" => Some(true),
+        _ => return Err("invalid provider".into()),
+    };
     let direction = v["to_english"].as_bool().ok_or("direction")?;
     let lines = v["lines"].as_array().ok_or("lines")?;
     if !(1..=8).contains(&lines.len()) {
@@ -65,7 +89,7 @@ fn request(v: &Value) -> ResultText<Request> {
         }
         out.push(text.to_owned());
     }
-    Ok((out, direction))
+    Ok(Request::Translate(out, direction, expected))
 }
 
 // Both Chrome native messaging and the per-user local pipe use one little-endian
@@ -209,7 +233,16 @@ fn same_executable(pipe: &File, server: bool) -> bool {
 }
 
 fn relay(name: &str, input: &Value) -> ResultText<Value> {
-    let (lines, to_english) = request(input)?;
+    let packet = match request(input)? {
+        Request::Provider => json!({"type":"provider"}),
+        Request::Translate(lines, to_english, expected) => {
+            let mut packet = json!({"lines":lines,"to_english":to_english});
+            if let Some(online) = expected {
+                packet["provider"] = json!(provider_name(online));
+            }
+            packet
+        }
+    };
     let deadline = Instant::now() + Duration::from_secs(25);
     let mut missing_since = None;
     let mut pipe = loop {
@@ -236,8 +269,7 @@ fn relay(name: &str, input: &Value) -> ResultText<Value> {
     if !same_executable(&pipe, true) {
         return Err("Unexpected desktop process".into());
     }
-    send(&mut pipe, &json!({ "lines":lines,"to_english":to_english }))
-        .map_err(|_| "desktop write")?;
+    send(&mut pipe, &packet).map_err(|_| "desktop write")?;
     recv(&mut pipe)
         .map_err(|_| "desktop read")?
         .ok_or_else(|| "desktop closed".into())
@@ -264,7 +296,11 @@ pub fn host(origin: &str) -> ResultText<()> {
     Ok(())
 }
 
-fn serve(pipe: &mut File, dispatch: &impl Fn(Vec<String>, bool) -> ResultText<Vec<String>>) {
+fn serve(
+    pipe: &mut File,
+    cache: &crate::cache::Cache,
+    dispatch: &impl Fn(Vec<String>, bool, usize) -> ResultText<Vec<String>>,
+) {
     if unsafe { ConnectNamedPipe(pipe.as_raw_handle(), null_mut()) } == 0
         && io::Error::last_os_error().raw_os_error() != Some(ERROR_PIPE_CONNECTED as i32)
     {
@@ -276,21 +312,33 @@ fn serve(pipe: &mut File, dispatch: &impl Fn(Vec<String>, bool) -> ResultText<Ve
     let Ok(Some(v)) = recv(pipe) else {
         return;
     };
-    let Ok((lines, direction)) = request(&v) else {
+    let Ok(req) = request(&v) else {
         return;
     };
-    let n = lines.len();
-    let result = match dispatch(lines, direction) {
-        Ok(items) if items.len() == n && items.iter().all(|t| !t.trim().is_empty()) => {
-            json!({"translations":items})
+    // Carry the checked epoch into the queue so a switch cannot reroute local text.
+    let (epoch, online) = cache.provider_snapshot();
+    let result = match req {
+        Request::Provider => json!({"provider":provider_name(online)}),
+        Request::Translate(_, _, Some(expected)) if expected != online => {
+            json!({"error":"provider_changed"})
         }
-        _ => json!({"error":"translation failed"}),
+        Request::Translate(lines, direction, _) => {
+            let n = lines.len();
+            match dispatch(lines, direction, epoch) {
+                _ if cache.epoch() != epoch => json!({"error":"provider_changed"}),
+                Ok(items) if items.len() == n && items.iter().all(|t| !t.trim().is_empty()) => {
+                    json!({"translations":items})
+                }
+                _ => json!({"error":"translation failed"}),
+            }
+        }
     };
     let _ = send(pipe, &result);
 }
 
 pub fn listen(
-    dispatch: impl Fn(Vec<String>, bool) -> ResultText<Vec<String>> + Send + 'static,
+    cache: crate::cache::Cache,
+    dispatch: impl Fn(Vec<String>, bool, usize) -> ResultText<Vec<String>> + Send + 'static,
 ) -> ResultText<()> {
     let sid = user_sid()?;
     let name = pipe_name(&sid);
@@ -298,7 +346,7 @@ pub fn listen(
     thread::Builder::new()
         .name("gloside-chrome".into())
         .spawn(move || loop {
-            serve(&mut pipe, &dispatch);
+            serve(&mut pipe, &cache, &dispatch);
             drop(pipe);
             // The previous client can still be draining its response.
             let deadline = Instant::now() + Duration::from_secs(2);
@@ -328,6 +376,10 @@ mod tests {
         ));
         assert!(!allowed(&m, "https://example.org/"));
         assert!(request(&json!({"lines":["打开"],"to_english":true})).is_ok());
+        assert!(request(&json!({"type":"provider","lines":["private"]})).is_err());
+        for invalid in [json!(null), json!(false), json!("other")] {
+            assert!(request(&json!({"lines":["a"],"to_english":true,"provider":invalid})).is_err());
+        }
         assert!(request(&json!({"lines":["a\nb"],"to_english":true})).is_err());
         assert!(request(&json!({"lines":["a".repeat(1501)],"to_english":true})).is_err());
         assert!(request(&json!({"lines":vec!["a";9],"to_english":true})).is_err());
@@ -340,12 +392,54 @@ mod tests {
         assert!(recv(&mut &[255u8; 4][..]).is_err());
     }
     #[test]
+    fn provider_probes_and_pinned_translations() {
+        let sid = user_sid().unwrap();
+        for online in [false, true] {
+            let provider = provider_name(online);
+            let packet = |name| json!({"lines":["a"],"to_english":false,"provider":name});
+            for (i, (input, expected)) in [
+                (json!({"type":"provider"}), json!({"provider":provider})),
+                (
+                    packet(provider_name(!online)),
+                    json!({"error":"provider_changed"}),
+                ),
+                (packet(provider), json!({"translations":["A"]})),
+                (packet(provider), json!({"error":"provider_changed"})),
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let name = format!(
+                    "{}-probe-{}-{online}-{i}",
+                    pipe_name(&sid),
+                    std::process::id()
+                );
+                let mut server = create_pipe(&sid, &name).unwrap();
+                let worker = thread::spawn(move || {
+                    let cache = crate::cache::Cache::default();
+                    cache.set_microsoft(online);
+                    serve(&mut server, &cache, &|_, _, epoch| {
+                        assert!(i >= 2, "probe or mismatched packet reached translator");
+                        assert_eq!(cache.microsoft(epoch), Ok(online));
+                        if i == 3 {
+                            cache.set_microsoft(!online);
+                            assert!(cache.microsoft(epoch).is_err());
+                        }
+                        Ok(vec!["A".into()])
+                    });
+                });
+                assert_eq!(relay(&name, &input).unwrap(), expected);
+                worker.join().unwrap();
+            }
+        }
+    }
+    #[test]
     fn round_trip_private_pipe() {
         let sid = user_sid().unwrap();
         let name = format!("{}-test-{}", pipe_name(&sid), std::process::id());
         let mut server = create_pipe(&sid, &name).unwrap();
         let worker = thread::spawn(move || {
-            serve(&mut server, &|rows, en| {
+            serve(&mut server, &Default::default(), &|rows, en, _| {
                 assert!(en);
                 assert_eq!(rows, ["打开"]);
                 Ok(vec!["Open".to_string()])
@@ -362,7 +456,11 @@ pub fn test_with_model(s: crate::service::Service) -> Vec<String> {
     let sid = user_sid().unwrap();
     let name = format!("{}-model-check-{}", pipe_name(&sid), std::process::id());
     let mut server = create_pipe(&sid, &name).unwrap();
-    let worker = thread::spawn(move || serve(&mut server, &|lines, en| s.browser(lines, en)));
+    let worker = thread::spawn(move || {
+        serve(&mut server, &s.cache, &|lines, en, epoch| {
+            s.browser_at(lines, en, epoch)
+        })
+    });
     let answer = relay(&name, &json!({"lines":["打开设置"],"to_english":true})).unwrap();
     worker.join().unwrap();
     serde_json::from_value(answer["translations"].clone()).unwrap()

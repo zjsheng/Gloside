@@ -107,7 +107,9 @@ unsafe fn reading_sheet(
     SetBkMode(out.dc, TRANSPARENT as i32);
     SetTextColor(out.dc, 0x00633e1d);
     for (s, mut bounds) in paragraphs {
-        DrawTextW(out.dc, s.as_ptr(), -1, &mut bounds, flags);
+        if !smooth_text(out.dc, bounds, &s, px, false, 0x00633e1d, flags) {
+            DrawTextW(out.dc, s.as_ptr(), -1, &mut bounds, flags);
+        }
     }
     unfont(out.dc, old);
     Some((out, im.h))

@@ -1,6 +1,12 @@
 # Local inference for Windows x64
 
-This developer setup uses separately acquired model files and native binaries. Python 3.11+ with PyYAML is needed for the staging helper only. The app and workers run without Python. Review each provider’s license before use or distribution.
+Use **Settings → Models & setup** to download components from the pinned upstream sources below. Setup verifies SHA-256 before installing them. The **Pause download** button retains partially downloaded files under the Gloside data directory. Selecting the option again resumes when the source supports byte ranges. The app and workers run without Python.
+
+This document also describes manual staging with separately acquired model files and native binaries. Python 3.11+ with PyYAML is needed for the manual helper only. Review each provider’s license before redistribution.
+
+## Translation services
+
+Screen capture needs local OCR in both modes. The staging helper below prepares the complete offline stack. Microsoft mode skips the local translation worker and uses WinHTTP over HTTPS to `api.cognitive.microsofttranslator.com`. The Chrome bridge uses the same service selection without OCR. Custom endpoints and private Azure networks are outside this preview. Application preferences store the service name. The key and region live in the current user's Windows Credential Manager under `Gloside/MicrosoftTranslator`. Switching services clears the in-memory translation cache. Requests already sent cannot be recalled.
 
 ## Prepare the source directory
 
@@ -30,7 +36,7 @@ The [local staging helper](../tools/install-local.py) verifies SHA-256 digests, 
 
 ## Runtime behavior
 
-The Rust controller pipes length-prefixed uncompressed BMP bytes to `gloside-ocr.exe`. The worker returns one JSON array of rectangles and recognized strings per frame. The controller sends recognized text to the bundled-by-user llama.cpp server over loopback using an ephemeral local port and a per-process random authorization value. The command line contains no source text. Worker output is not logged by the controller. The optional result cache is off by default and stays in memory when enabled. The llama.cpp server disables prompt reuse.
+The Rust controller pipes length-prefixed uncompressed BMP bytes to `gloside-ocr.exe`. The worker returns one JSON array of rectangles and recognized strings per frame. In offline mode, the controller sends recognized text to the bundled-by-user llama.cpp server over loopback using an ephemeral local port and a per-process random authorization value. The command line contains no source text. Worker output is not logged by the controller. The optional result cache is off by default and stays in memory when enabled. The llama.cpp server disables prompt reuse.
 
 On a cold screen capture with caching off, OCR and translation can start together. A GPU initialization failure falls back to the CPU for that worker. OCR and translation retry independently after 30, 60, 120, 240 and then 300 seconds. Only a new request for that model triggers a retry. The CPU worker stays available while its replacement starts, so a retry can temporarily increase memory use and latency. Automatic idle unload preserves the delay. **Unload models** resets it for the next request. An explicit CPU choice disables GPU retries for that model.
 

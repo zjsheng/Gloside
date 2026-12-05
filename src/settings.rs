@@ -59,7 +59,11 @@ impl Shortcut {
         Self::parse(m, k)
     }
 }
+#[derive(Clone)]
 pub struct Settings {
+    pub microsoft: bool,
+    pub setup_seen: bool,
+    pub theme: usize,
     pub lang: usize,
     pub english: bool,
     pub cache: bool,
@@ -77,7 +81,7 @@ impl Settings {
             .unwrap_or_default();
         Self::from_json(&v)
     }
-    fn from_json(v: &Value) -> Self {
+    pub(crate) fn from_json(v: &Value) -> Self {
         let keys = std::array::from_fn(|i| {
             let a = &v["keys"][i];
             a[0].as_u64()
@@ -86,6 +90,12 @@ impl Settings {
                 .unwrap_or(Shortcut(3, 119 + i as u32))
         });
         Self {
+            microsoft: v["provider"].as_str() == Some("microsoft"),
+            // Existing profiles already made a provider choice in Preferences.
+            setup_seen: v["setupSeen"]
+                .as_bool()
+                .unwrap_or_else(|| v.as_object().is_some_and(|fields| !fields.is_empty())),
+            theme: v["theme"].as_u64().filter(|n| *n < 3).unwrap_or(0) as usize,
             lang: v["language"].as_u64().filter(|n| *n < 3).unwrap_or(0) as usize,
             english: v["toEnglish"]
                 .as_bool()
@@ -101,12 +111,26 @@ impl Settings {
             ids: [0; 3],
         }
     }
+    fn to_json(&self) -> Value {
+        json!({
+            "provider": if self.microsoft { "microsoft" } else { "offline" },
+            "setupSeen": self.setup_seen,
+            "theme": self.theme,
+            "language": self.lang,
+            "toEnglish": self.english,
+            "cache": self.cache,
+            "ocrGpu": self.ocr,
+            "translationGpu": self.mt,
+            "idle": self.idle,
+            "keys": self.keys.map(|k| [k.0, k.1]),
+        })
+    }
     pub fn save(&self) -> bool {
         let d = engine::home();
         if d.as_os_str().is_empty() || fs::create_dir_all(&d).is_err() {
             return false;
         }
-        let data = json!({"language":self.lang,"toEnglish":self.english,"cache":self.cache,"ocrGpu":self.ocr,"translationGpu":self.mt,"idle":self.idle,"keys":self.keys.map(|k|[k.0,k.1])});
+        let data = self.to_json();
         let tmp = d.join("settings.tmp");
         fs::write(&tmp, data.to_string())
             .and_then(|_| fs::rename(tmp, d.join("settings.json")))
@@ -159,6 +183,49 @@ pub unsafe fn tray(hwnd: HWND, op: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn theme_migration_and_round_trip() {
+        for input in [
+            json!({}),
+            json!({"theme":-1}),
+            json!({"theme":3}),
+            json!({"theme":"1"}),
+        ] {
+            assert_eq!(Settings::from_json(&input).theme, 0);
+        }
+        for theme in 0..3 {
+            let cfg = Settings::from_json(&json!({"theme":theme,"language":2,"keys":[[3,65]]}));
+            let saved = Settings::from_json(&cfg.to_json());
+            assert_eq!(saved.theme, theme);
+            assert_eq!(saved.lang, 2);
+            assert_eq!(saved.keys, cfg.keys);
+            assert!(!saved.cache);
+        }
+    }
+    #[test]
+    fn cloud_requires_explicit_provider_and_keeps_keys_out_of_settings() {
+        for v in [
+            json!({}),
+            json!({"provider":"unknown"}),
+            json!({"provider":true}),
+        ] {
+            assert!(!Settings::from_json(&v).microsoft);
+        }
+        let cfg = Settings::from_json(&json!({"provider":"microsoft","apiKey":"not-a-real-key"}));
+        let saved = cfg.to_json();
+        assert!(Settings::from_json(&saved).microsoft);
+        assert!(saved.get("apiKey").is_none());
+    }
+    #[test]
+    fn first_run_marker_preserves_existing_profiles_and_explicit_skip() {
+        for fresh in [Value::Null, json!({}), json!({"setupSeen":false,"theme":2})] {
+            assert!(!Settings::from_json(&fresh).setup_seen);
+        }
+        let mut cfg = Settings::from_json(&json!({}));
+        cfg.setup_seen = true;
+        assert!(Settings::from_json(&cfg.to_json()).setup_seen);
+        assert!(Settings::from_json(&json!({"provider":"microsoft"})).setup_seen);
+    }
     #[test]
     fn migrate_two_shortcuts() {
         let mut cfg = Settings::from_json(&json!({"keys":[[3,65],[3,66]]}));

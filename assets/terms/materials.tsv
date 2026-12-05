@@ -1,0 +1,60 @@
+en	zh	cues_en	cues_zh
+additive manufacturing	增材制造
+annealing temperature	退火温度
+austenitic stainless steel	奥氏体不锈钢
+bending moment	弯矩
+body-centered cubic	体心立方
+Brinell hardness	布氏硬度
+bulk modulus	体积模量
+carbon steel	碳钢
+case hardening	表面硬化	steel|gear|shaft|carburizing|nitriding	钢|齿轮|轴|渗碳|渗氮
+coefficient of thermal expansion	热膨胀系数
+cold rolling	冷轧
+compressive strength	抗压强度
+corrosion resistance	耐腐蚀性
+creep resistance	抗蠕变性
+crystal lattice	晶格
+cutting speed	切削速度	tool|machining|spindle|milling|lathe|workpiece	刀具|加工|主轴|铣削|车床|工件
+dislocation density	位错密度
+elastic deformation	弹性变形
+elastic modulus	弹性模量
+elongation at break	断裂伸长率
+face-centered cubic	面心立方
+fatigue crack	疲劳裂纹
+fatigue limit	疲劳极限
+finite element analysis	有限元分析
+flexural strength	抗弯强度
+fracture toughness	断裂韧度
+grain boundary	晶界
+grain size	晶粒尺寸	alloy|metal|steel|crystal|microstructure|recrystallization	合金|金属|钢|晶体|微观组织|再结晶
+heat treatment	热处理
+hot rolling	热轧
+impact toughness	冲击韧性
+injection molding	注塑成型
+lattice constant	晶格常数
+machining allowance	加工余量
+melting point	熔点
+microstructure	显微组织	alloy|steel|metal|grain|phase|ceramic	合金|钢|金属|晶粒|物相|陶瓷
+phase diagram	相图	alloy|phase boundary|solidus|liquidus|equilibrium	合金|相界|固相线|液相线|平衡
+plastic deformation	塑性变形
+Poisson's ratio	泊松比
+powder metallurgy	粉末冶金
+residual stress	残余应力
+Rockwell hardness	洛氏硬度
+shear modulus	剪切模量
+shear strength	剪切强度
+solid solution	固溶体	alloy|alloys|crystal|lattice|solute|substitutional|interstitial|phase|solubility|metal|metals|ceramic	晶格|合金|晶体|相变|溶质|金属|陶瓷|置换型|间隙型
+specific heat capacity	比热容
+spindle speed	主轴转速
+strain hardening	应变硬化
+stress concentration	应力集中	crack|fatigue|notch|fracture|mechanical|structural|load|stress concentration factor|stress concentration factors	裂纹|疲劳|缺口|断裂|载荷|结构|力学|系数
+surface roughness	表面粗糙度
+tensile strength	抗拉强度
+thermal conductivity	热导率
+ultimate tensile strength	极限抗拉强度
+Vickers hardness	维氏硬度
+wear resistance	耐磨性
+weld seam	焊缝
+work function	逸出功	metal|electron|cathode|photocathode|emission|surface potential	金属|电子|阴极|光电|发射|表面电势
+yield strength	屈服强度
+Young's modulus	杨氏模量

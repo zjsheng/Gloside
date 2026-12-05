@@ -2,13 +2,15 @@
 
 [简体中文](README.zh-CN.md) · [Model choice](#model-choice) · [Hardware results](#hardware-results) · [Verification](#verification) · [Window tracking and caching experiments](benchmarks/window/window.md) · [Chinese to English and delivery tests](benchmarks/round7/README.md) · [Apache-2.0](LICENSE)
 
-**Windows developer preview · 0.1.0-alpha.1** Translate English ↔ Simplified Chinese locally. All three shortcuts are customizable.
+**Windows developer preview · 0.1.0-alpha.1** Translate English ↔ Simplified Chinese offline or with Microsoft Translator. All three shortcuts are customizable.
 
 | Shortcut | Action |
 | --- | --- |
 | **Ctrl+Alt+F8** | Translate the monitor under the pointer |
 | **Ctrl+Alt+F9** | Drag a region to translate immediately |
-| **Ctrl+Alt+F10** | Capture a region, then copy the original or click **Translate** (T) to start OCR and translation |
+| **Ctrl+Alt+F10** | Capture a region, then choose **Copy text**, **Copy original** or **Translate** (T). Copy text runs OCR locally and closes the preview on success. No text is sent to Microsoft, even in Microsoft mode. |
+
+After screen or region translation, choose **Copy text → Copy source** for all OCR text or **Copy translation** for all translated passages, including those only shown in the panel.
 
 Use **1** for Original, **2** for Bilingual and **3** for Replace, or cycle with **Tab**. **Enter** copies the selected image. **Esc** cancels without changing the clipboard. Replacement changes only the screenshot. A tightly cropped paragraph can add a reading area below the original in the bilingual image.
 
@@ -18,7 +20,13 @@ Click the language bar on **Translate** to swap languages. Live usage covers Glo
 
 ## Try the preview
 
-On Windows x64, install Rust with the MSVC toolchain and [prepare the local models and runtimes](docs/engine.md). From the repository root, run the commands below. Keep both executables together.
+On Windows x64, run `Gloside-…-windows-x64-setup.exe` to install for your Windows account. Setup includes the official Microsoft Visual C++ x64 Redistributable and requests administrator approval if it needs to install or repair the runtime. Uninstall from Windows **Installed apps**. Your settings, downloaded models and saved Azure credential are kept.
+
+For portable use, extract the whole ZIP and open `gloside.exe`. The ZIP requires the [Microsoft Visual C++ v14 Redistributable for x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/).
+
+Find both Windows packages on [GitHub Releases](https://github.com/zjsheng/Gloside/releases). On first launch, choose **Download and use offline** (about 1.14 GiB), **Use Microsoft** (your Azure key and about 54 MiB for screen OCR), or **Skip for now**. Return to **Settings → Models & setup** any time.
+
+To build from source, install Rust with the MSVC toolchain and run these commands from the repository root. Keep both executables together. See the [local inference guide](docs/engine.md) for manual staging.
 
 ```powershell
 cargo build --locked --release
@@ -29,14 +37,58 @@ Add `--demo` to try a generated sample. Choose CPU or GPU separately for OCR and
 
 [Chrome extension setup](extension/README.md) · [Tests and known limits](docs/testing.md)
 
-This source preview uses local inference. A lightweight installer on GitHub Releases, optional downloads, Microsoft Translator with your own key and continuous window translation are planned. The research below records earlier prototype measurements. Third-party assets retain their own licenses.
+Press **P** to open the comparison panel. Drag across source or translated text, then press **Ctrl+C** or right-click in a text row. **Ctrl+A** selects all pairs, including off-screen text. The preview stays open. **Enter** still copies the image without the panel or selection.
+
+### Choose a translation service
+
+[Microsoft Translator setup guide](docs/microsoft-translator.md) · Find the free tier, get a key, test your connection and troubleshoot errors.
+
+Gloside defaults to **Offline** (Q4). In **Settings → Translation service → Microsoft**, enter your Azure Translator key and region code (leave blank for a global resource). **Test** sends “Hello” to Microsoft without saving. **Save and enable** applies to screen captures and the Chrome extension. Azure charges may apply.
+
+OCR and screenshots stay on your PC. Microsoft mode sends recognized text and requested web page text directly to Microsoft.
+
+Switching to **Offline** keeps your key and region in Windows Credential Manager for your account on this PC. Switch back to **Microsoft** to reuse them without a prompt. Select **API key** to edit your settings or choose **Delete key** and confirm to remove the key and return to Offline.
+
+Both Windows packages download model components on demand. The research below records earlier prototype measurements. Third-party assets retain their own licenses.
+
+### Custom glossary
+
+Gloside includes [300 built-in terminology rules](assets/terms/README.md). Some terms require context in the same sentence. For example, a server can have a cold start, while a cold start to spring is left to the translation engine. Personal terms take priority. Upgrades preserve personal entries and downloaded glossary settings. The former starter switches no longer apply.
+
+**Settings → Term center → Industry glossaries** offers [five larger publisher glossaries](assets/terms/README.md#downloads). Download individual packs to search locally. Enable and save to use matching phrases in either engine. Disable to keep the file without matching, or remove and save to delete it. Downloads are off by default. No Microsoft Translator key is required.
+
+[Download the personal glossary CSV template](assets/terms/gloside-template.csv) or choose **Download template** under **Personal terms** to save it offline. Keep the `zh,en` header. Replace both example rows with your own Chinese and English pairs, one per row. Save as **CSV UTF-8** in Excel, then select **Import**, review the preview and save. Any example you leave in the file will be imported as a personal term.
+
+**Import** accepts UTF-8 CSV, TSV and bilingual TBX. For spreadsheets, use a header row with `zh` and `en` columns. The preview skips duplicates, invalid rows and conflicting translations in either direction. Existing personal entries win. Review the counts and examples, accept the import, then save. Imports are treated as personal overrides without context checks. Avoid importing an entire general dictionary. **Export** writes all personal terms as CSV or TSV, including entries outside the current search. Files are limited to 96 MiB and 250,000 input rows. Personal terms support 100,000 pairs with up to 80 characters per field. Cancel discards unsaved edits but does not undo a file export.
+
+
+In **Settings → Term center → Personal terms**, enter a Chinese term and its English equivalent, such as `星桥` and `Starbridge`. Save once to use the pair in both directions for screen and Chrome translations with either engine. Translate again to refresh results already on screen.
+
+Gloside resolves whole-text matches locally and protects matching terms within sentences. English matches respect word boundaries and ignore ASCII letter case. When two terms start at the same position, the longer one wins.
+
+Entries are saved in plain text in `%LOCALAPPDATA%\Gloside\glossary.json` or under `GLOSIDE_HOME` if set. Clearing the translation cache leaves the glossary intact.
+
+## Windows fonts and packaging
+
+Gloside uses **HarmonyOS Sans SC** for Chinese controls. Copyright 2021 Huawei Device Co., Ltd. The [HarmonyOS Sans Fonts License Agreement](THIRD_PARTY/HarmonyOS-Sans/LICENSE.txt) applies separately from the Apache-2.0 license for Gloside code. Read it in **Settings → About & licenses**. Keep the original fonts and their notice together with the app. Do not modify the fonts or distribute them on their own.
+
+Source builds can use installed fonts and fallbacks. For a consistent Chinese interface, run the following commands with Python 3.11+ after reviewing the agreement. The script downloads the [official Huawei archive](https://developer.huawei.com/images/download/general/HarmonyOS-Sans.zip), verifies SHA-256 hashes and stages the unmodified Regular and Bold files and original license in `target/release/fonts/`. Gloside loads them privately for the current process. The TTF files stay outside Git.
+
+```powershell
+cargo build --locked --release --bins
+python tools/package-windows.py
+```
+
+To build the setup EXE as well, install [Inno Setup 6.7 or later](https://jrsoftware.org/isdl.php) and run `python tools/package-windows.py --installer`. Use `--iscc PATH` for a portable compiler. The packaging script checks and bundles Microsoft's x64 Redistributable 14.50.35719.0. Use `--redist PATH` to reuse that file offline.
+
+Packages appear in `target/dist/`. Download the model components in Gloside or follow the [local inference guide](docs/engine.md). Use `--fonts-only` to stage only the fonts or `--archive PATH` to reuse the original Huawei archive.
 
 ## Architecture decisions
 
 - **Separate OCR and translation workers.** A Rust supervisor runs PP-OCRv6 Small through ONNX Runtime on DirectML or CPU, and Hy-MT2 through local llama.cpp on Vulkan or CPU. Changing one device restarted only its worker. Both workers can exit when idle, at the cost of another cold start. The native path requires libraries and weights but no Python runtime. We did not benchmark programming languages against one another.
 - **Share the translator.** Windows can recognize pixels while Chrome reads page text. Two Chrome test tabs using Native Messaging and a desktop OCR job shared a single translation process. All nine lines reached their intended destinations. One inference slot queues requests. Cancellation and stale responses still need production tests.
 - **Keep the source visible.** OCR confused Ctrl+O with Ctrl+0. Preserve shortcuts, paths and error codes for inspection. One five-line region trial took 3752 ms for the first OCR pass. Users should be able to preview the original or cancel immediately.
-- **Keep online translation explicit.** A failed device initialization recovered locally on CPU. The design forbids automatic cloud fallback. Microsoft integration and privacy on real desktops still need verification. Credentials stay outside the repository.
+- **Keep online translation explicit.** A failed device initialization recovered locally on CPU. The design forbids automatic cloud fallback. Microsoft requests use the public Azure endpoint. A failed request never switches providers. Credentials stay outside the repository.
 
 ## Model choice
 

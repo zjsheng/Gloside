@@ -123,7 +123,7 @@ unsafe fn fit(dc: HDC, area: RECT, text: &[u16], initial: i32) -> Option<Layout>
 /// and are returned as indices for the bilingual list.
 pub unsafe fn render(im: &Image, lines: &[Line], sources: &[Bounds]) -> Vec<usize> {
     let mut missing = vec![];
-    for (index, (bounds, _, translated)) in lines.iter().enumerate() {
+    for (index, (bounds, source, translated)) in lines.iter().enumerate() {
         let [x, y, r, b] = *bounds;
         let target = translated.trim();
         if x < 0
@@ -133,6 +133,7 @@ pub unsafe fn render(im: &Image, lines: &[Line], sources: &[Bounds]) -> Vec<usiz
             || r - x < 6
             || b - y < 8
             || target.is_empty()
+            || target == source.trim()
             || target.contains('\0')
             || lines
                 .iter()
@@ -154,14 +155,37 @@ pub unsafe fn render(im: &Image, lines: &[Line], sources: &[Bounds]) -> Vec<usiz
         let line_height = heights.get(heights.len() / 2).copied().unwrap_or(b - y);
         let desired = (line_height * 4 / 5).clamp(11, 56);
         let t = wide(target);
-        let Some(layout) = fit(im.dc, rect(x + 1, y, r - x - 2, b - y), &t, desired) else {
+        let (bg, fg) = palette(im.dc, *bounds);
+        let mut layout = fit(im.dc, rect(x + 1, y, r - x - 2, b - y), &t, desired);
+        // Short UI labels often have generous blank space after the source.
+        // Let a longer translation use it, stopping before other OCR boxes,
+        // icons and changes in background. Only clear the original label.
+        if layout.is_none() && heights.len() <= 1 {
+            let limit = sources
+                .iter()
+                .chain(lines.iter().map(|l| &l.0))
+                .filter(|s| s[0] >= r && s[1] < b && s[3] > y)
+                .map(|s| s[0])
+                .min()
+                .unwrap_or(im.w)
+                .min(im.w)
+                .min(r + line_height * 16);
+            let right = im.blank_until(rect(r, y, limit - r, b - y), bg) - 3;
+            if right > r {
+                layout = fit(im.dc, rect(x + 1, y, right - x - 1, b - y), &t, desired);
+                if let Some(l) = &mut layout {
+                    l.flags &= !DT_CENTER;
+                    l.bounds.left = x + 1;
+                }
+            }
+        }
+        let Some(layout) = layout else {
             missing.push(index);
             continue;
         };
-        let (bg, fg) = palette(im.dc, *bounds);
         // Cover antialiased descenders just outside the OCR box only
         // when there is clearance from all other text.
-        let pad = if heights.len() > 1 { 2 } else { 0 };
+        let pad = if heights.len() > 1 { 2 } else { 3 };
         let margin = [
             (x - pad).max(0),
             (y - pad).max(0),
@@ -175,8 +199,38 @@ pub unsafe fn render(im: &Image, lines: &[Line], sources: &[Bounds]) -> Vec<usiz
                 .iter()
                 .enumerate()
                 .all(|(j, l)| j == index || !intersects(margin, l.0));
-        let [left, top, right, bottom] = if clear { margin } else { *bounds };
+        // A tight OCR box can miss the tips of Chinese strokes. For an
+        // isolated line only extend the erase area into a clear surround,
+        // never into a neighbouring rule, icon or another source label.
+        let [l, t0, rr, bb] = margin;
+        let plain = || {
+            [
+                rect(l, t0, rr - l, 1),
+                rect(l, bb - 1, rr - l, 1),
+                rect(l, t0, 1, bb - t0),
+                rect(rr - 1, t0, 1, bb - t0),
+            ]
+            .into_iter()
+            .all(|strip| im.blank_until(strip, bg) == strip.right)
+        };
+        let [left, top, right, bottom] = if clear && (heights.len() > 1 || plain()) {
+            margin
+        } else {
+            *bounds
+        };
         fill(im.dc, rect(left, top, right - left, bottom - top), bg);
+        // Keep wrapped paragraphs within their validated block. A single
+        // line can use the full source height for fractional leading.
+        let mut area = layout.bounds;
+        let mut flags = layout.flags;
+        if flags & DT_SINGLELINE != 0 {
+            area.top = y;
+            area.bottom = b;
+            flags |= DT_VCENTER;
+        }
+        if crate::bitmap::smooth_text(im.dc, area, &t, layout.px, false, fg, flags) {
+            continue;
+        }
         let old = font(im.dc, layout.px, false);
         let old_color = SetTextColor(im.dc, fg);
         let old_mode = SetBkMode(im.dc, TRANSPARENT as i32);
@@ -194,6 +248,54 @@ mod tests {
     use super::*;
     use crate::bitmap::label;
 
+    #[test]
+    fn tight_single_line_clears_stroke_tips_but_not_adjacent_rules() {
+        unsafe {
+            let im = Image::new(220, 60).unwrap();
+            let lines = vec![([12, 12, 180, 38], "原文".into(), "Text".into())];
+            for rule in [false, true] {
+                fill(im.dc, rect(0, 0, 220, 60), 0xffffff);
+                fill(im.dc, rect(30, 11, 1, 2), 0);
+                if rule {
+                    fill(im.dc, rect(0, 10, 210, 1), 0);
+                }
+                assert!(render(&im, &lines, &[lines[0].0]).is_empty());
+                if rule {
+                    assert_eq!(GetPixel(im.dc, 30, 10), 0);
+                } else {
+                    assert_eq!(GetPixel(im.dc, 30, 11), 0xffffff);
+                }
+            }
+        }
+    }
+    #[test]
+    fn unchanged_model_output_preserves_original_pixels() {
+        unsafe {
+            let im = Image::new(180, 32).unwrap();
+            fill(im.dc, rect(0, 0, 180, 32), 0xffffff);
+            let before = im.bmp();
+            let lines = vec![([1, 2, 160, 30], "Project_A".into(), "Project_A ".into())];
+            assert_eq!(render(&im, &lines, &[]), vec![0]);
+            assert_eq!(before, im.bmp());
+        }
+    }
+    #[test]
+    fn longer_label_uses_only_clear_space_before_an_icon_or_neighbor() {
+        unsafe {
+            let im = Image::new(230, 32).unwrap();
+            let all = rect(0, 0, 230, 32);
+            let lines = vec![([1, 2, 28, 27], "项目".into(), "Project settings".into())];
+            fill(im.dc, all, 0xffffff);
+            let icon = rect(41, 14, 3, 3);
+            fill(im.dc, icon, 0x444444);
+            let before = im.bmp();
+            assert_eq!(render(&im, &lines, &[]), vec![0]);
+            assert_eq!(im.bmp(), before);
+            fill(im.dc, all, 0xffffff);
+            assert_eq!(render(&im, &lines, &[[40, 4, 110, 24]]), vec![0]);
+            assert!(render(&im, &lines, &[]).is_empty());
+        }
+    }
     #[test]
     fn merged_paragraph_fits_on_multiple_lines() {
         unsafe {
