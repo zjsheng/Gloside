@@ -28,7 +28,12 @@ jobs:
 
       - name: Test and compile locked dependencies
         run: |
+          # Start the private-font test in its own process so it registers the
+          # fonts before any other test initializes the font family cache.
           $env:GLOSIDE_TEST_FONTS = (Resolve-Path -LiteralPath target/release/fonts).Path
+          cargo +1.90.0 test --locked --release --bin gloside fonts::tests::bundled_faces -- --exact
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item Env:GLOSIDE_TEST_FONTS
           cargo +1.90.0 test --locked --release --bins
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.90.0 build --locked --release --bins
