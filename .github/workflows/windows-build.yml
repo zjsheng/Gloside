@@ -1,0 +1,56 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x64:
+    name: Build Windows x64 packages
+    runs-on: windows-2025
+    timeout-minutes: 25
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+
+      - name: Install Rust MSVC toolchain
+        run: rustup toolchain install 1.90.0-x86_64-pc-windows-msvc --profile minimal --no-self-update
+
+      - name: Test and compile locked dependencies
+        run: |
+          cargo +1.90.0 test --locked --release --bins
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +1.90.0 build --locked --release --bins
+
+      - name: Build installer and portable archive
+        run: python tools/package-windows.py --installer
+
+      - name: Write SHA-256 checksums
+        run: |
+          $setup = @(Get-ChildItem -LiteralPath target/dist -File -Filter 'Gloside-*-windows-x64-setup.exe')
+          $portable = @(Get-ChildItem -LiteralPath target/dist -File -Filter 'Gloside-*-windows-x64.zip')
+          if ($setup.Count -ne 1 -or $portable.Count -ne 1) {
+            throw 'Expected one Windows installer and one portable archive.'
+          }
+          @($setup[0], $portable[0]) | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          } | Set-Content -LiteralPath target/dist/SHA256SUMS.txt -Encoding ascii
+
+      - name: Upload unsigned Windows packages
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: Gloside-windows-x64-${{ github.sha }}
+          path: |
+            target/dist/Gloside-*-windows-x64-setup.exe
+            target/dist/Gloside-*-windows-x64.zip
+            target/dist/SHA256SUMS.txt
+          if-no-files-found: error
+          compression-level: 0
