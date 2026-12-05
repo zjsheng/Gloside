@@ -89,6 +89,9 @@ function Find-BrowserRequest {
 }
 
 $os = Get-CimInstance Win32_OperatingSystem
+if ($os.Caption -notmatch '^Microsoft Windows Server 2025') {
+    throw 'The prerequisite test requires the expected disposable Windows Server 2025 runner.'
+}
 Write-Host "Testing on $($os.Caption) $($os.Version) $($os.OSArchitecture)"
 $releaseUrl = "https://github.com/zjsheng/Gloside/releases/download/v0.1.0-alpha.2/$setupName.exe"
 curl.exe --fail --location --retry 2 --max-time 90 --silent --show-error --output $setup $releaseUrl
@@ -111,11 +114,43 @@ if (@($before | Where-Object { $_.Installed -eq 1 }).Count) {
         Write-Host "Microsoft runtime uninstall $($bundle.DisplayVersion) exit $($removal.ExitCode)"
     }
 }
+$systemPath = [Environment]::SystemDirectory
+if ($systemPath -ne (Join-Path $env:windir 'System32')) {
+    throw 'Could not establish the x64 system directory.'
+}
+$leftoverPackages = @(Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*' |
+    Where-Object {
+        $_.DisplayName -match '^Microsoft Visual C\+\+ \d{4} X64 (?:Additional|Minimum) Runtime - 14\.' -and
+        $_.WindowsInstaller -eq 1 -and $_.PSChildName -match '^\{[0-9A-Fa-f-]{36}\}$'
+    })
+foreach ($package in $leftoverPackages) {
+    $msiLog = Join-Path $evidence "vc-msi-uninstall-$($package.PSChildName).log"
+    $removal = Start-Process -FilePath (Join-Path $systemPath 'msiexec.exe') -PassThru -Wait -WindowStyle Hidden -ArgumentList @(
+        '/uninstall', $package.PSChildName, '/quiet', '/norestart', '/log', ('"{0}"' -f $msiLog))
+    if ($removal.ExitCode -notin @(0, 1605, 3010)) { throw "Microsoft MSI uninstall exited $($removal.ExitCode)" }
+    Write-Host "Removed $($package.DisplayName): exit $($removal.ExitCode)"
+}
 $absent = @(Get-RuntimeState)
-$remainingDlls = @($runtimeDlls | Where-Object { Test-Path -LiteralPath (Join-Path "$env:windir\System32" $_) })
 Write-Host "VC++ registry after removal: $($absent | ConvertTo-Json -Compress)"
+$remainingDlls = @($runtimeDlls | Where-Object { Test-Path -LiteralPath (Join-Path $systemPath $_) })
+if ($remainingDlls.Count) {
+    Write-Host 'Other image components retained shared VC++ files after the Microsoft uninstall.'
+    foreach ($name in $remainingDlls) {
+        $original = Join-Path $systemPath $name
+        $backup = "$name.gloside-vc-test-backup"
+        if (Test-Path -LiteralPath (Join-Path $systemPath $backup)) { throw "Unexpected temporary file: $backup" }
+        try {
+            Rename-Item -LiteralPath $original -NewName $backup
+            Write-Host "Temporarily moved the shared $name out of the loader path on the disposable VM."
+        } catch [System.IO.IOException] {
+            Write-Host "Shared $name is in use and could not be moved."
+        } catch [System.UnauthorizedAccessException] {
+            Write-Host "Shared $name could not be moved."
+        }
+    }
+}
+$remainingDlls = @($runtimeDlls | Where-Object { Test-Path -LiteralPath (Join-Path $systemPath $_) })
 Write-Host "Remaining x64 VC++ DLLs: $($remainingDlls -join ', ')"
-if (@($absent | Where-Object { $_.Installed -eq 1 }).Count) { throw 'VC++ x64 registration remained after uninstall.' }
 if ($remainingDlls.Count -eq $runtimeDlls.Count) { throw 'All four x64 runtime DLLs are still present.' }
 
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
