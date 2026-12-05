@@ -52,7 +52,6 @@ impl Canvas {
     ) {
         let latin = s.is_ascii();
         let face = unsafe { fonts::label_face(self.dc, latin, bold) };
-        let dy = if face.name == fonts::HARMONY { 1 } else { 0 };
         let spacing = if !latin && bold && px == 17 {
             0.25 / 17.
         } else {
@@ -61,7 +60,7 @@ impl Canvas {
         unsafe {
             desktop_line(
                 self.dc,
-                self.at(x, y + dy, w, h),
+                self.at(x, y, w, h),
                 s,
                 self.px(px),
                 c,
@@ -1189,8 +1188,8 @@ impl Canvas {
                 316,
                 278,
                 30,
-                if unsafe { fonts::families(self.dc).harmony } {
-                    tr("界面字体  ·  HarmonyOS Sans", "UI font  ·  HarmonyOS Sans")
+                if unsafe { fonts::families(self.dc).noto_sans } {
+                    tr("界面字体  ·  Noto Sans SC", "UI font  ·  Noto Sans SC")
                 } else {
                     tr("界面字体  ·  系统备用字体", "UI font  ·  System fallback")
                 },

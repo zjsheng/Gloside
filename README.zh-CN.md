@@ -2,7 +2,9 @@
 
 [English](README.md) · [模型对比](#模型选择) · [设备实测](#设备实测) · [复核与贡献](#复核与贡献) · [窗口跟随与缓存实测](benchmarks/window/window.zh-CN.md) · [第七轮中译英与分发实测](benchmarks/round7/README.zh-CN.md) · [Apache-2.0](LICENSE)
 
-**Windows 开发预览版 · 0.1.0-alpha.1** 支持中英双向翻译，可选本地离线或微软翻译。三个快捷键都可以在设置中修改。
+**Windows 开发预览版 · 0.1.0-alpha.2** 支持中英双向翻译，可选本地离线或微软翻译。三个快捷键都可以在设置中修改。
+
+[代码签名政策（Code signing policy）](docs/code-signing.zh-CN.md) · [隐私说明](docs/privacy.zh-CN.md)
 
 | 默认快捷键 | 功能 |
 | --- | --- |
@@ -20,7 +22,7 @@
 
 ## 试用预览版
 
-在 Windows x64 上双击 `Gloside-…-windows-x64-setup.exe`，按向导安装到当前用户。安装包附带微软官方 Visual C++ x64 运行库，系统需要补装或修复时才会请求管理员权限。可在 Windows「已安装的应用」中卸载 Gloside，偏好设置、已下载的模型和已保存的 Azure 密钥会保留。
+在 Windows x64 上双击 `Gloside-…-windows-x64-setup.exe`，按向导安装到当前用户。如果安装程序提示缺少运行库，请从[微软官网](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)安装或修复 14.50.35719.0 或更新版本的 Visual C++ v14 x64 运行库，再重试安装。可在 Windows「已安装的应用」中卸载 Gloside，偏好设置、已下载的模型和已保存的 Azure 密钥会保留。
 
 如果使用便携版，请解压整个 ZIP，再双击 `gloside.exe`。便携版依赖系统中的 [Microsoft Visual C++ v14 x64 运行库](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)。
 
@@ -70,18 +72,18 @@ Gloside [内置 300 条中英术语规则](assets/terms/README.md)，无需安�
 
 ## Windows 字体与打包
 
-Gloside 的中文控件使用 **HarmonyOS Sans SC（鸿蒙黑体）**。Copyright 2021 Huawei Device Co., Ltd. 字体单独适用[华为字体许可协议](THIRD_PARTY/HarmonyOS-Sans/LICENSE.txt)，Gloside 代码采用 Apache-2.0。可在「设置 → 关于与第三方许可」查看协议。分发应用时请保留原版字体及其版权声明和协议，禁止修改字体或单独分发。
+Gloside 的中文控件使用 **Noto Sans SC**。Copyright 2014–2021 Adobe。字体采用 [SIL Open Font License 1.1](THIRD_PARTY/Noto-Sans-SC/LICENSE.txt)，Gloside 代码采用 Apache-2.0。可在「设置 → 关于与第三方许可」查看字体许可。
 
-从源码构建时，程序可使用已安装的字体和备用字体。要让中文控件保持一致，请先阅读协议，再用 Python 3.11 或更新版本运行以下命令。脚本会下载[华为官方字体包](https://developer.huawei.com/images/download/general/HarmonyOS-Sans.zip)，校验 SHA-256，将常规体、粗体和许可文件原样放入 `target/release/fonts/`。字体仅在 Gloside 进程内加载，TTF 文件不提交到 Git。
+从源码构建时，程序可使用已安装的字体和备用字体。打包需要 Python 3.11 或更新版本。脚本从 [Noto Sans SC 2.004 源码目录](https://github.com/notofonts/noto-cjk/tree/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/SubsetOTF/SC)下载未经修改的常规体和粗体 OTF，校验 SHA-256 后将字体和许可放入 `target/release/fonts/`。字体仅在 Gloside 进程内加载。
 
 ```powershell
 cargo build --locked --release --bins
 python tools/package-windows.py
 ```
 
-构建安装程序时，使用 [Inno Setup 6.7 或更新版本](https://jrsoftware.org/isdl.php)运行 `python tools/package-windows.py --installer`。便携编译器可用 `--iscc 文件路径` 指定。打包脚本会校验并附带微软官方 Visual C++ x64 运行库 14.50.35719.0。已有这一版文件时，可用 `--redist 文件路径` 离线打包。
+构建安装程序时，使用 [Inno Setup 6.7 或更新版本](https://jrsoftware.org/isdl.php)运行 `python tools/package-windows.py --installer`。便携编译器可用 `--iscc 文件路径` 指定。安装程序会检查单独安装的微软 x64 运行库。
 
-产物位于 `target/dist/`。模型组件可在应用中下载，也可按[本地推理指南](docs/engine.md)手动准备。加上 `--fonts-only` 可单独准备字体，`--archive 文件路径` 可复用华为原版 ZIP。
+产物位于 `target/dist/`。模型组件可在应用中下载，也可按[本地推理指南](docs/engine.md)手动准备。加上 `--fonts-only` 可单独准备字体，`--font-dir 文件夹` 可复用校验一致的 OTF 文件。
 
 ## 为什么这样设计
 

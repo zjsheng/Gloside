@@ -96,15 +96,12 @@ impl Canvas {
             355,
             275,
             28,
-            if unsafe { fonts::families(self.dc).harmony } {
-                tr(
-                    "本应用使用 HarmonyOS Sans。",
-                    "This app uses HarmonyOS Sans.",
-                )
+            if unsafe { fonts::families(self.dc).noto_sans } {
+                tr("本应用使用 Noto Sans SC。", "This app uses Noto Sans SC.")
             } else {
                 tr(
-                    "可选字体  ·  HarmonyOS Sans",
-                    "Optional font  ·  HarmonyOS Sans",
+                    "可选字体  ·  Noto Sans SC",
+                    "Optional font  ·  Noto Sans SC",
                 )
             },
             15,
@@ -117,7 +114,7 @@ impl Canvas {
             385,
             275,
             28,
-            "Copyright 2021 Huawei Device Co., Ltd.",
+            "Copyright 2014–2021 Adobe",
             14,
             p.ink,
             false,
@@ -129,8 +126,8 @@ impl Canvas {
             275,
             28,
             tr(
-                "字体按华为的独立协议授权。",
-                "Licensed separately by Huawei.",
+                "字体许可  ·  SIL OFL 1.1",
+                "Font license  ·  SIL OFL 1.1",
             ),
             14,
             p.muted,
@@ -143,7 +140,7 @@ impl Canvas {
             137,
             600,
             32,
-            "HarmonyOS Sans Fonts License Agreement",
+            "SIL Open Font License, Version 1.1",
             18,
             p.heading,
             true,

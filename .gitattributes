@@ -1,0 +1,2 @@
+# Keep the upstream font license byte-for-byte for the packaging checksum.
+/THIRD_PARTY/Noto-Sans-SC/LICENSE.txt -text

@@ -1,17 +1,33 @@
-// Embed the same mark in Explorer and shortcuts. A regular cargo shell
-// may have the Windows SDK installed without rc.exe on PATH.
 use std::{env, fs, path::PathBuf, process::Command};
+
 fn main() {
     build_guide("zh-CN", "microsoft-translator.zh-CN");
     build_guide("en", "microsoft-translator");
     println!("cargo:rerun-if-changed=assets/gloside.ico");
     println!("cargo:rerun-if-changed=assets/gloside.rc");
-    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows")
-        || env::var("CARGO_CFG_TARGET_ENV").as_deref() != Ok("msvc")
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows")
+        && env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc")
     {
-        return;
+        build_windows_resources();
     }
-    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("gloside.res");
+}
+
+fn build_windows_resources() {
+    let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
+    let version = env!("CARGO_PKG_VERSION");
+    let major = env!("CARGO_PKG_VERSION_MAJOR");
+    let minor = env!("CARGO_PKG_VERSION_MINOR");
+    let patch = env!("CARGO_PKG_VERSION_PATCH");
+    fs::write(
+        out.join("gloside-version.h"),
+        format!(
+            "#define GLOSIDE_VERSION_NUM {major},{minor},{patch},0\n\
+             #define GLOSIDE_VERSION_TEXT {version:?}\n"
+        ),
+    )
+    .expect("write Windows version definitions");
+
+    // A regular Cargo shell may have the Windows SDK without rc.exe on PATH.
     let mut candidates = vec![PathBuf::from("rc.exe")];
     if let Some(base) = env::var_os("ProgramFiles(x86)") {
         let bin = PathBuf::from(base).join("Windows Kits/10/bin");
@@ -30,19 +46,24 @@ fn main() {
             candidates.extend(kits.into_iter().rev());
         }
     }
-    for rc in candidates {
-        if let Ok(status) = Command::new(rc)
-            .args(["/nologo", "/fo"])
-            .arg(&out)
-            .arg("assets/gloside.rc")
-            .status()
-        {
-            assert!(status.success(), "Failed to compile Gloside icon");
-            println!("cargo:rustc-link-arg-bin=gloside={}", out.display());
-            return;
-        }
+    for (binary, define) in [("gloside", "GLOSIDE_APP"), ("gloside-ocr", "GLOSIDE_OCR_WORKER")] {
+        let resource = out.join(format!("{binary}.res"));
+        let status = candidates
+            .iter()
+            .find_map(|rc| {
+                Command::new(rc)
+                    .args(["/nologo", "/d", define, "/I"])
+                    .arg(&out)
+                    .arg("/fo")
+                    .arg(&resource)
+                    .arg("assets/gloside.rc")
+                    .status()
+                    .ok()
+            })
+            .expect("Windows SDK resource compiler (rc.exe) is required");
+        assert!(status.success(), "Failed to compile resources for {binary}");
+        println!("cargo:rustc-link-arg-bin={binary}={}", resource.display());
     }
-    println!("cargo:warning=Windows SDK rc.exe unavailable. Explorer icon omitted.");
 }
 
 // Inline PNGs so a guide still works when opened offline or copied elsewhere.

@@ -23,14 +23,60 @@ jobs:
       - name: Install Rust MSVC toolchain
         run: rustup toolchain install 1.90.0-x86_64-pc-windows-msvc --profile minimal --no-self-update
 
+      - name: Stage and verify the release fonts
+        run: python tools/package-windows.py --fonts-only
+
       - name: Test and compile locked dependencies
         run: |
+          $env:GLOSIDE_TEST_FONTS = (Resolve-Path -LiteralPath target/release/fonts).Path
           cargo +1.90.0 test --locked --release --bins
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +1.90.0 build --locked --release --bins
 
       - name: Build installer and portable archive
-        run: python tools/package-windows.py --installer
+        run: python tools/package-windows.py --installer --font-dir target/release/fonts
+
+      - name: Verify packages and test setup
+        run: |
+          $version = python -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $setup = Get-Item -LiteralPath "target/dist/Gloside-$version-windows-x64-setup.exe"
+          $bundle = "target/dist/Gloside-$version-windows-x64.zip"
+          $portable = Join-Path $env:RUNNER_TEMP 'Gloside-portable'
+          $installed = Join-Path $env:RUNNER_TEMP 'Gloside-installed'
+          $log = Join-Path $env:RUNNER_TEMP 'Gloside-setup.log'
+          Expand-Archive -LiteralPath $bundle -DestinationPath $portable
+
+          $files = @($setup, (Get-Item -LiteralPath "$portable/gloside.exe"),
+            (Get-Item -LiteralPath "$portable/gloside-ocr.exe"))
+          foreach ($file in $files) {
+            $info = $file.VersionInfo
+            if ($info.ProductName.Trim() -cne 'Gloside' -or $info.ProductVersion.Trim() -cne $version) {
+              throw "Wrong PE product metadata for $($file.Name)"
+            }
+            Write-Host ('{0}: {1} {2}' -f $file.Name, $info.ProductName.Trim(), $info.ProductVersion.Trim())
+          }
+
+          $result = Start-Process -FilePath $setup.FullName -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=""$installed""", "/LOG=""$log""")
+          if ($result.ExitCode -ne 0) {
+            Get-Content -LiteralPath $log
+            throw "Gloside setup exited with $($result.ExitCode)"
+          }
+
+          foreach ($relative in @('gloside.exe', 'gloside-ocr.exe', 'fonts/NotoSansSC-Regular.otf',
+              'fonts/NotoSansSC-Bold.otf', 'fonts/LICENSE.txt', 'docs/privacy.md', 'docs/privacy.zh-CN.md',
+              'docs/code-signing.md', 'docs/code-signing.zh-CN.md')) {
+            $portableHash = (Get-FileHash -LiteralPath "$portable/$relative").Hash
+            $installedHash = (Get-FileHash -LiteralPath "$installed/$relative").Hash
+            if ($installedHash -ne $portableHash) { throw "Installed $relative differs from the ZIP" }
+          }
+
+          $uninstall = Start-Process -FilePath "$installed/unins000.exe" -Wait -PassThru -ArgumentList @(
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART')
+          if ($uninstall.ExitCode -ne 0 -or (Test-Path -LiteralPath "$installed/gloside.exe")) {
+            throw 'Gloside uninstall failed'
+          }
 
       - name: Write SHA-256 checksums
         run: |

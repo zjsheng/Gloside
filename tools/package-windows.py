@@ -12,18 +12,17 @@ import zipfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-URL = "https://developer.huawei.com/images/download/general/HarmonyOS-Sans.zip"
-ARCHIVE_SHA256 = "fb02c86e358cd9aad8d4dfa957ee502381e7ee2e94499a9133add4324b6ce69a"
-SOURCE = "HarmonyOS Sans/HarmonyOS_Sans_SC/"
+FONT_URL = (
+    "https://raw.githubusercontent.com/notofonts/noto-cjk/"
+    "523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/SubsetOTF/SC/"
+)
+FONT_LICENSE = "THIRD_PARTY/Noto-Sans-SC/LICENSE.txt"
 FILES = {
-    "HarmonyOS_Sans_SC_Regular.ttf": "297b088424be212207df2ce8b98e335468b782aa6b96832af0b8b773d711e2b1",
-    "HarmonyOS_Sans_SC_Bold.ttf": "43a424b85e47fb53a17b3b32026a71801f86f8e022ca6798d186b47d39fa5f01",
-    "LICENSE.txt": "b2ffec0e6269ee41c3b5fc0345ab37600b46d66ebea6c9c58ff37f517bdfa164",
+    "NotoSansSC-Regular.otf": "faa6c9df652116dde789d351359f3d7e5d2285a2b2a1f04a2d7244df706d5ea9",
+    "NotoSansSC-Bold.otf": "c6cb5a93abaa9edc8ee7463b7ebb7f42d618d40e6ed2f7a5371c97b0b64767c0",
+    "LICENSE.txt": "6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2",
 }
 PROGRAMS = ("gloside.exe", "gloside-ocr.exe")
-REDIST_URL = "https://aka.ms/vs/18/release/14.50.35719/VC_redist.x64.exe"
-REDIST_SHA256 = "8995548dfffcde7c49987029c764355612ba6850ee09a7b6f0fddc85bdc5c280"
-REDIST_SIZE = 18_558_944
 
 
 def verify(path, expected):
@@ -33,26 +32,20 @@ def verify(path, expected):
         raise ValueError(f"SHA-256 mismatch for {path.name}. Review upstream changes before packaging.")
 
 
-def stage_fonts(directory, archive):
+def stage_fonts(directory, source):
     directory.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory) as tmp:
         stage = Path(tmp)
-        if archive is None:
-            archive = stage / "HarmonyOS-Sans.zip"
-            with urllib.request.urlopen(URL, timeout=90) as response, archive.open("wb") as dst:
-                shutil.copyfileobj(response, dst)
-        verify(archive, ARCHIVE_SHA256)
-        with zipfile.ZipFile(archive) as source:
-            for name, expected in FILES.items():
-                target = stage / name
-                target.write_bytes(source.read(SOURCE + name))
-                verify(target, expected)
-        # The upstream license is NUL-padded. Distribute the original and
-        # verify that the readable copy embedded in the UI has the same text.
-        notice = ROOT / "THIRD_PARTY/HarmonyOS-Sans/LICENSE.txt"
-        original = (stage / "LICENSE.txt").read_text(encoding="utf-8").rstrip("\0")
-        if original.split() != notice.read_text(encoding="utf-8").split():
-            raise ValueError("Embedded font notice differs from the official agreement")
+        for name, expected in FILES.items():
+            target = stage / name
+            if name == "LICENSE.txt":
+                shutil.copyfile(ROOT / FONT_LICENSE, target)
+            elif source is not None:
+                shutil.copyfile(source / name, target)
+            else:
+                with urllib.request.urlopen(FONT_URL + name, timeout=90) as response, target.open("wb") as dst:
+                    shutil.copyfileobj(response, dst)
+            verify(target, expected)
         for name in FILES:
             path = directory / name
             if not path.exists() or path.read_bytes() != (stage / name).read_bytes():
@@ -65,7 +58,9 @@ def release_entries(binaries):
     entries = {name: binaries / name for name in PROGRAMS}
     entries.update({f"fonts/{name}": binaries / "fonts" / name for name in FILES})
     for name in ("LICENSE", "README.md", "README.zh-CN.md", "docs/engine.md", "tools/install-local.py",
-                 "THIRD_PARTY/HarmonyOS-Sans/LICENSE.txt", "THIRD_PARTY/term-center/NOTICES.txt",
+                 "docs/privacy.md", "docs/privacy.zh-CN.md",
+                 "docs/code-signing.md", "docs/code-signing.zh-CN.md",
+                 FONT_LICENSE, "THIRD_PARTY/term-center/NOTICES.txt",
                  "THIRD_PARTY/model-setup/NOTICES.txt",
                  "assets/terms/README.md", "assets/terms/gloside-template.csv"):
         entries[name] = ROOT / name
@@ -103,25 +98,12 @@ def find_iscc():
     return None
 
 
-def checked_redist(supplied, stage):
-    if supplied is None:
-        supplied = stage / "vc_redist.x64.exe"
-        with urllib.request.urlopen(REDIST_URL, timeout=90) as response:
-            data = response.read(REDIST_SIZE + 1)
-        if len(data) != REDIST_SIZE:
-            raise ValueError("Unexpected size for the Microsoft Visual C++ installer")
-        supplied.write_bytes(data)
-    verify(supplied, REDIST_SHA256)
-    return supplied.resolve()
-
-
-def package_installer(entries, version, dist, iscc, redist):
+def package_installer(entries, version, dist, iscc):
     # Inno Setup takes a numeric PE version even for a pre-release app version.
     file_version = version.split("-", 1)[0].split("+", 1)[0] + ".0"
     output = dist / f"Gloside-{version}-windows-x64-setup.exe"
     with tempfile.TemporaryDirectory(dir=dist) as tmp:
         stage = Path(tmp)
-        redist = checked_redist(redist, stage)
         file_list = stage / "files.iss"
         lines = []
         installer_entries = dict(entries)
@@ -137,8 +119,6 @@ def package_installer(entries, version, dist, iscc, redist):
                 f"/O{stage}",
                 f"/DAppVersion={version}",
                 f"/DAppFileVersion={file_version}",
-                f"/DRedistPath={redist}",
-                f"/DRedistSHA256={REDIST_SHA256}",
                 f"/DFilesInclude={file_list}",
                 str(ROOT / "tools/gloside-windows.iss"),
             ],
@@ -155,16 +135,15 @@ def package_installer(entries, version, dist, iscc, redist):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin-dir", type=Path, default=ROOT / "target/release")
-    parser.add_argument("--archive", type=Path, help="Use the original Huawei ZIP offline")
+    parser.add_argument("--font-dir", type=Path, help="Use the verified Noto Sans SC OTF files from this directory")
     parser.add_argument("--fonts-only", action="store_true", help="Only prepare the fonts directory")
     parser.add_argument("--installer", action="store_true", help="Also build the Windows setup EXE with Inno Setup")
     parser.add_argument("--iscc", type=Path, help="Use this Inno Setup ISCC.exe")
-    parser.add_argument("--redist", type=Path, help="Use the pinned Microsoft x64 runtime installer offline")
     args = parser.parse_args()
     if args.installer and args.fonts_only:
         parser.error("--installer and --fonts-only are mutually exclusive")
-    if not args.installer and (args.iscc or args.redist):
-        parser.error("--iscc and --redist require --installer")
+    if args.iscc and not args.installer:
+        parser.error("--iscc requires --installer")
     iscc = None
     if args.installer:
         iscc = args.iscc or find_iscc()
@@ -174,8 +153,8 @@ if __name__ == "__main__":
         for exe in PROGRAMS:
             if not (args.bin_dir / exe).is_file():
                 parser.error(f"Missing {exe}. Run cargo build --locked --release --bins first.")
-    stage_fonts(args.bin_dir / "fonts", args.archive)
-    print("Verified HarmonyOS Sans SC and its license in", args.bin_dir / "fonts")
+    stage_fonts(args.bin_dir / "fonts", args.font_dir)
+    print("Verified Noto Sans SC and its license in", args.bin_dir / "fonts")
     if not args.fonts_only:
         version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["package"]["version"]
         dist = ROOT / "target/dist"
@@ -183,4 +162,4 @@ if __name__ == "__main__":
         entries = release_entries(args.bin_dir)
         print("Created", package_zip(entries, version, dist))
         if iscc is not None:
-            print("Created", package_installer(entries, version, dist, iscc, args.redist))
+            print("Created", package_installer(entries, version, dist, iscc))

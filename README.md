@@ -2,7 +2,9 @@
 
 [简体中文](README.zh-CN.md) · [Model choice](#model-choice) · [Hardware results](#hardware-results) · [Verification](#verification) · [Window tracking and caching experiments](benchmarks/window/window.md) · [Chinese to English and delivery tests](benchmarks/round7/README.md) · [Apache-2.0](LICENSE)
 
-**Windows developer preview · 0.1.0-alpha.1** Translate English ↔ Simplified Chinese offline or with Microsoft Translator. All three shortcuts are customizable.
+**Windows developer preview · 0.1.0-alpha.2** Translate English ↔ Simplified Chinese offline or with Microsoft Translator. All three shortcuts are customizable.
+
+[Code signing policy](docs/code-signing.md) · [Privacy policy](docs/privacy.md)
 
 | Shortcut | Action |
 | --- | --- |
@@ -20,7 +22,7 @@ Click the language bar on **Translate** to swap languages. Live usage covers Glo
 
 ## Try the preview
 
-On Windows x64, run `Gloside-…-windows-x64-setup.exe` to install for your Windows account. Setup includes the official Microsoft Visual C++ x64 Redistributable and requests administrator approval if it needs to install or repair the runtime. Uninstall from Windows **Installed apps**. Your settings, downloaded models and saved Azure credential are kept.
+On Windows x64, run `Gloside-…-windows-x64-setup.exe` to install for your Windows account. If prompted, install or repair the [Microsoft Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/) version 14.50.35719.0 or later and retry setup. Uninstall from Windows **Installed apps**. Your settings, downloaded models and saved Azure credential are kept.
 
 For portable use, extract the whole ZIP and open `gloside.exe`. The ZIP requires the [Microsoft Visual C++ v14 Redistributable for x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/).
 
@@ -70,18 +72,18 @@ Entries are saved in plain text in `%LOCALAPPDATA%\Gloside\glossary.json` or und
 
 ## Windows fonts and packaging
 
-Gloside uses **HarmonyOS Sans SC** for Chinese controls. Copyright 2021 Huawei Device Co., Ltd. The [HarmonyOS Sans Fonts License Agreement](THIRD_PARTY/HarmonyOS-Sans/LICENSE.txt) applies separately from the Apache-2.0 license for Gloside code. Read it in **Settings → About & licenses**. Keep the original fonts and their notice together with the app. Do not modify the fonts or distribute them on their own.
+Gloside uses **Noto Sans SC** for Chinese controls. Copyright 2014–2021 Adobe. The font uses the [SIL Open Font License 1.1](THIRD_PARTY/Noto-Sans-SC/LICENSE.txt) and Gloside code uses Apache-2.0. The font license is also available in **Settings → About & licenses**.
 
-Source builds can use installed fonts and fallbacks. For a consistent Chinese interface, run the following commands with Python 3.11+ after reviewing the agreement. The script downloads the [official Huawei archive](https://developer.huawei.com/images/download/general/HarmonyOS-Sans.zip), verifies SHA-256 hashes and stages the unmodified Regular and Bold files and original license in `target/release/fonts/`. Gloside loads them privately for the current process. The TTF files stay outside Git.
+Source builds can use installed fonts and fallbacks. The packaging script uses Python 3.11+ and fetches the unmodified Regular and Bold OTF files from the [Noto Sans SC 2.004 source tree](https://github.com/notofonts/noto-cjk/tree/523d033d6cb47f4a80c58a35753646f5c3608a78/Sans/SubsetOTF/SC). It verifies SHA-256 and stages the fonts and license in `target/release/fonts/`. Gloside loads the fonts for its own process.
 
 ```powershell
 cargo build --locked --release --bins
 python tools/package-windows.py
 ```
 
-To build the setup EXE as well, install [Inno Setup 6.7 or later](https://jrsoftware.org/isdl.php) and run `python tools/package-windows.py --installer`. Use `--iscc PATH` for a portable compiler. The packaging script checks and bundles Microsoft's x64 Redistributable 14.50.35719.0. Use `--redist PATH` to reuse that file offline.
+To build the setup EXE as well, install [Inno Setup 6.7 or later](https://jrsoftware.org/isdl.php) and run `python tools/package-windows.py --installer`. Use `--iscc PATH` for a portable compiler. The installer checks the separately installed Microsoft x64 runtime.
 
-Packages appear in `target/dist/`. Download the model components in Gloside or follow the [local inference guide](docs/engine.md). Use `--fonts-only` to stage only the fonts or `--archive PATH` to reuse the original Huawei archive.
+Packages appear in `target/dist/`. Download the model components in Gloside or follow the [local inference guide](docs/engine.md). Use `--fonts-only` to stage only the fonts or `--font-dir PATH` to reuse the verified OTF files.
 
 ## Architecture decisions
 

@@ -1,7 +1,7 @@
 mod selection;
 use crate::{
     bitmap::*,
-    fonts::{label_face, HARMONY},
+    fonts::label_face,
     service::{Service, Work},
     settings::Settings,
     theme::{desktop_line, rgb, round},
@@ -91,13 +91,8 @@ fn text<'a>(zh: bool, a: &'a str, b: &'a str) -> &'a str {
 unsafe fn ui_label(dc: HDC, r: RECT, s: &str, px: i32, ink: u32, strong: bool) {
     caption(dc, r, s, px, ink, strong, DT_LEFT)
 }
-unsafe fn caption(dc: HDC, mut r: RECT, s: &str, px: i32, ink: u32, strong: bool, align: u32) {
+unsafe fn caption(dc: HDC, r: RECT, s: &str, px: i32, ink: u32, strong: bool, align: u32) {
     let face = label_face(dc, s.is_ascii(), strong);
-    if face.name == HARMONY {
-        let dy = (px + 8) / 16;
-        r.top += dy;
-        r.bottom += dy;
-    }
     desktop_line(dc, r, s, px, ink, face, align, 0.)
 }
 unsafe fn symbol(dc: HDC, r: RECT, code: u32, px: i32, ink: u32) {

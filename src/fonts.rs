@@ -1,11 +1,11 @@
-//! The original TTFs ship beside the executable. Private registration never
+//! The original font files ship beside the executable. Private registration never
 //! installs them in Windows or changes font selection in other processes.
 use crate::bitmap::{installed, typeface, Typeface};
 use std::{os::windows::ffi::OsStrExt, path::Path, ptr::null, sync::OnceLock};
 use windows_sys::Win32::Graphics::Gdi::*;
 
-pub const HARMONY: &str = "HarmonyOS Sans SC";
-pub const LICENSE: &str = include_str!("../THIRD_PARTY/HarmonyOS-Sans/LICENSE.txt");
+pub const NOTO_SANS: &str = "Noto Sans SC";
+pub const LICENSE: &str = include_str!("../THIRD_PARTY/Noto-Sans-SC/LICENSE.txt");
 
 pub struct PrivateFonts(Vec<Vec<u16>>);
 impl PrivateFonts {
@@ -20,10 +20,7 @@ impl PrivateFonts {
         if !dir.join("LICENSE.txt").is_file() {
             return fonts;
         }
-        for filename in [
-            "HarmonyOS_Sans_SC_Regular.ttf",
-            "HarmonyOS_Sans_SC_Bold.ttf",
-        ] {
+        for filename in ["NotoSansSC-Regular.otf", "NotoSansSC-Bold.otf"] {
             let path = dir.join(filename);
             let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
             if unsafe { AddFontResourceExW(name.as_ptr(), FR_PRIVATE, null()) } == 0 {
@@ -46,7 +43,7 @@ impl Drop for PrivateFonts {
 }
 
 pub struct Families {
-    pub harmony: bool,
+    pub noto_sans: bool,
     pub semibold: &'static str,
     pub display: &'static str,
     pub serif: &'static str,
@@ -65,7 +62,7 @@ pub unsafe fn families(dc: HDC) -> &'static Families {
         };
         let serif = choose("Noto Serif SC", choose("SimSun", "Microsoft YaHei UI"));
         Families {
-            harmony: installed(dc, HARMONY),
+            noto_sans: installed(dc, NOTO_SANS),
             semibold: choose("Segoe UI Variable Text Semibold", "Segoe UI Semibold"),
             display: choose("Segoe UI Variable Display", "Segoe UI"),
             serif,
@@ -81,9 +78,9 @@ pub unsafe fn label_face(dc: HDC, latin: bool, strong: bool) -> Typeface {
             name: f.semibold,
             weight: 600,
         }
-    } else if !latin && f.harmony {
+    } else if !latin && f.noto_sans {
         Typeface {
-            name: HARMONY,
+            name: NOTO_SANS,
             weight: if strong { 700 } else { 400 },
         }
     } else {
@@ -111,7 +108,7 @@ mod tests {
         assert_eq!(fonts.0.len(), 2);
         unsafe {
             let image = crate::bitmap::Image::new(100, 100).unwrap();
-            assert!(installed(image.dc, HARMONY));
+            assert!(installed(image.dc, NOTO_SANS));
             for strong in [false, true] {
                 let face = label_face(image.dc, false, strong);
                 let font = crate::bitmap::select_type(image.dc, 32, face);
@@ -122,7 +119,7 @@ mod tests {
                 // installation with the same family and weight.
                 let suffix = if strong { "Bold" } else { "Regular" };
                 let expected =
-                    std::fs::read(Path::new(&dir).join(format!("HarmonyOS_Sans_SC_{suffix}.ttf")))
+                    std::fs::read(Path::new(&dir).join(format!("NotoSansSC-{suffix}.otf")))
                         .unwrap();
                 let mut actual = vec![0u8; expected.len()];
                 let len = GetFontData(
