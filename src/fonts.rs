@@ -111,26 +111,40 @@ mod tests {
             assert!(installed(image.dc, NOTO_SANS));
             for strong in [false, true] {
                 let face = label_face(image.dc, false, strong);
+                assert_eq!(face.name, NOTO_SANS);
                 let font = crate::bitmap::select_type(image.dc, 32, face);
                 let mut metrics = std::mem::zeroed();
                 assert_ne!(GetTextMetricsW(image.dc, &mut metrics), 0);
                 assert_eq!(metrics.tmWeight, face.weight);
-                // Confirm Windows picked the bundled file over any machine-wide
-                // installation with the same family and weight.
+                // Check the selected outlines and character mapping. Windows
+                // can return the same tables in a different SFNT container.
                 let suffix = if strong { "Bold" } else { "Regular" };
                 let expected =
                     std::fs::read(Path::new(&dir).join(format!("NotoSansSC-{suffix}.otf")))
                         .unwrap();
-                let mut actual = vec![0u8; expected.len()];
-                let len = GetFontData(
-                    image.dc,
-                    0,
-                    0,
-                    actual.as_mut_ptr().cast(),
-                    actual.len() as u32,
-                );
-                assert_eq!(len as usize, expected.len());
-                assert!(actual == expected, "Unexpected font selected: {suffix}");
+                let count = u16::from_be_bytes(expected[4..6].try_into().unwrap()) as usize;
+                for tag in [*b"CFF ", *b"cmap"] {
+                    let record = expected[12..12 + count * 16]
+                        .chunks_exact(16)
+                        .find(|record| record[..4] == tag)
+                        .expect("missing OpenType table");
+                    let offset = u32::from_be_bytes(record[8..12].try_into().unwrap()) as usize;
+                    let size = u32::from_be_bytes(record[12..16].try_into().unwrap());
+                    let mut actual = vec![0u8; size as usize];
+                    let len = GetFontData(
+                        image.dc,
+                        u32::from_le_bytes(tag),
+                        0,
+                        actual.as_mut_ptr().cast(),
+                        size,
+                    );
+                    assert_eq!(len, size);
+                    assert!(
+                        actual == expected[offset..offset + size as usize],
+                        "Unexpected font table {:?} for {suffix}",
+                        tag
+                    );
+                }
                 crate::bitmap::unfont(image.dc, font);
             }
         }
