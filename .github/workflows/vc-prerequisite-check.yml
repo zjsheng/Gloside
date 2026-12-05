@@ -1,0 +1,28 @@
+name: Alpha.2 VC++ prerequisite check
+
+on:
+  push:
+    branches: [test/alpha2-vc-prerequisite]
+
+permissions:
+  contents: read
+
+jobs:
+  prerequisite:
+    name: Test published setup without VC++ x64
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          persist-credentials: false
+      - name: Exercise missing VC++ and retry installation
+        shell: powershell
+        run: .\tools\verify-vc-prerequisite.ps1
+      - name: Upload installer and runtime logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: gloside-alpha2-vc-prerequisite-logs
+          path: ${{ runner.temp }}/gloside-vc-check/*.log
+          if-no-files-found: warn
