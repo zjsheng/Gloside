@@ -50,7 +50,7 @@ cargo build --locked --release
 
 Add `--demo` to try a generated sample. Choose CPU or GPU separately for OCR and translation. The interface follows Windows or uses English or Simplified Chinese. **Translation caching is off by default.** Enabling it keeps source text and translations in memory until cleared by disabling it or quitting.
 
-Starting with Alpha 3, choose **Settings → Install Chrome extension**, then load the prepared folder in Chrome. Earlier Windows releases can use the manual registration script. [Chrome extension setup](extension/README.md#setup-on-windows) · [Tests and known limits](docs/testing.md)
+Starting with Alpha 3, choose **Settings → Install Chrome extension**, then load the prepared folder in Chrome. Earlier Windows releases can use the manual registration script. [Chrome extension setup with screenshots](extension/README.md#setup-on-windows) · [Tests and known limits](docs/testing.md)
 
 Press **P** to open the comparison panel. Drag across source or translated text, then press **Ctrl+C** or right-click in a text row. **Ctrl+A** selects all pairs, including off-screen text. The preview stays open. **Enter** still copies the image without the panel or selection.
 

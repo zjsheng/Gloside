@@ -8,9 +8,27 @@ Open **Settings → Term center → Personal terms** in the Windows app to save 
 
 ## Setup on Windows
 
-1. Open **Settings → Install Chrome extension** in Gloside. The button prepares the extension files and registers this copy of Gloside for the current Windows user. Select **OK** to open the folder.
-2. In Chrome, open `chrome://extensions`, enable **Developer mode** and select **Load unpacked**. Choose `%LOCALAPPDATA%\Gloside\chrome\extension`. If you installed a previous unpacked copy from a different folder, remove that copy first.
-3. Keep Gloside running with the offline model ready or Microsoft configured. Refresh the page and click the floating Gloside button. Click again to cancel or restore the original. Hover over it and select **Translation settings** to choose the direction or check the engine.
+1. Open **Settings** in Gloside and click **Install Chrome extension** beside **Models & setup**.
+
+   ![Gloside on Windows showing the Install Chrome extension button beside Models & setup](../docs/chrome-extension/windows-settings-en.jpg)
+
+2. Gloside prepares the extension files and sets up the local connection. When the confirmation appears, select **OK** to open the folder. The screenshot shows the Chinese interface with the personal part of the path hidden.
+
+   ![Gloside confirms the local connection and offers to open the extension folder](../docs/chrome-extension/gloside-connection-dialog.png)
+
+3. Enter `chrome://extensions` in Chrome’s address bar and turn on **Developer mode** at the top right.
+
+   ![Chrome Extensions page with Developer mode enabled, shown in Simplified Chinese](../docs/chrome-extension/chrome-developer-mode.png)
+
+4. Select **Load unpacked** at the top left. If you previously loaded Gloside from another folder, remove that copy first. Paste the path below into the folder picker’s address bar and press **Enter**, then click **Select Folder**. The extensions page should now show **Gloside for Chrome**.
+
+   ![Chrome Extensions page showing the Load unpacked button at the top left, in Simplified Chinese](../docs/chrome-extension/chrome-load-unpacked.png)
+
+   ```text
+   %LOCALAPPDATA%\Gloside\chrome\extension
+   ```
+
+5. Keep Gloside running with the offline model ready or Microsoft configured. Refresh a web page and click the floating Gloside button. Click again to cancel or restore the original. Hover over it and select **Translation settings** to choose the direction or check the engine.
 
 After a desktop update, use the same button to refresh the files, then select **Reload** on Chrome's extension card and refresh open pages. Repeat the desktop setup if you move Gloside. The button requires a desktop build that includes this feature.
 
@@ -43,9 +61,27 @@ The button shows a progress ring while working and a checkmark when translations
 
 在桌面端的 **偏好设置 → 术语中心 → 个人术语** 保存中英文词对。网页和截图翻译共用这份[术语库](../README.zh-CN.md#自定义术语库)，两种引擎都支持双向匹配。修改后先点「恢复原文」，再点「翻译此页」即可更新译文。
 
-1. 在 Gloside 中打开「设置 → 安装 Chrome 扩展」。按钮会准备扩展文件，并为当前 Windows 账户配置本机连接。点「确定」即可打开扩展文件夹。
-2. 在 Chrome 地址栏打开 `chrome://extensions`，开启「开发者模式」，点击「加载已解压的扩展程序」，选择 `%LOCALAPPDATA%\Gloside\chrome\extension`。如果先前从其他目录手动加载过 Gloside，请先移除那份扩展。
-3. 保持 Gloside 运行，并准备好本地翻译模型或配置微软翻译。刷新网页后点击悬浮按钮开始翻译，再点一次即可取消或恢复原文。鼠标悬停后打开「翻译设置」，可查看当前引擎并切换方向。
+1. 打开 Gloside 右上角的「设置」，点击「模型与配置」旁边的「安装 Chrome 扩展」。
+
+   ![Gloside 的 Windows 设置界面，「安装 Chrome 扩展」按钮位于「模型与配置」左侧](../docs/chrome-extension/windows-settings-zh-CN.jpg)
+
+2. 软件会准备扩展文件并配置本机连接。看到「本机连接已配置」后，点「确定」打开扩展文件夹。截图遮去了个人路径前缀。
+
+   ![Gloside 显示本机连接已配置，点击确定可打开扩展文件夹](../docs/chrome-extension/gloside-connection-dialog.png)
+
+3. 在 Chrome 地址栏输入 `chrome://extensions`，打开右上角的「开发者模式」。
+
+   ![Chrome 扩展管理页右上角的开发者模式已打开](../docs/chrome-extension/chrome-developer-mode.png)
+
+4. 点左上角的「加载未打包的扩展程序」。如果先前从其他目录加载过 Gloside，请先移除那份扩展。把下面的路径粘贴到文件夹选择窗口的地址栏，按 **Enter**，再点「选择文件夹」。加载后，扩展列表会显示 **Gloside for Chrome**。
+
+   ![Chrome 扩展管理页左上角的加载未打包的扩展程序按钮](../docs/chrome-extension/chrome-load-unpacked.png)
+
+   ```text
+   %LOCALAPPDATA%\Gloside\chrome\extension
+   ```
+
+5. 保持 Gloside 运行，并准备好本地翻译模型或配置微软翻译。刷新网页后点击悬浮按钮开始翻译，再点一次即可取消或恢复原文。鼠标悬停后打开「翻译设置」，可查看当前引擎并切换方向。
 
 桌面端更新后，再点一次「安装 Chrome 扩展」更新文件，然后在 Chrome 扩展管理页重载扩展并刷新网页。移动客户端文件后也请重新配置。旧版客户端可从仓库加载 `extension` 文件夹，再参考上方 PowerShell 命令，使用实际扩展 ID 和当前运行的 `gloside.exe` 路径注册。移除连接时运行带 `-Unregister` 的命令，并在 Chrome 中移除扩展。
 
