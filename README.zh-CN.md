@@ -2,7 +2,7 @@
 
 [English](README.md) · [模型对比](#模型选择) · [设备实测](#设备实测) · [复核与贡献](#复核与贡献) · [窗口跟随与缓存实测](benchmarks/window/window.zh-CN.md) · [第七轮中译英与分发实测](benchmarks/round7/README.zh-CN.md) · [Apache-2.0](LICENSE)
 
-**Windows 开发预览版 · 0.1.0-alpha.2** 支持中英双向翻译，可选本地离线或微软翻译。三个快捷键都可以在设置中修改。
+**Windows 开发预览版 · 0.1.0-alpha.3** 支持中英双向翻译，可选本地离线或微软翻译。三个快捷键都可以在设置中修改。
 
 [代码签名政策（Code signing policy）](docs/code-signing.zh-CN.md) · [隐私说明](docs/privacy.zh-CN.md)
 
@@ -37,7 +37,7 @@ cargo build --locked --release
 
 加上 `--demo` 可使用自建样例体验。识别和翻译可分别选择 CPU 或 GPU。界面可跟随 Windows 或手动选择简体中文、英语。**翻译缓存默认关闭。** 开启后，原文和译文会暂存在本机内存中。关闭开关或退出应用即可清空。
 
-要在 Chrome 翻译网页，请在从当前源码构建的 Windows 客户端中点击「设置 → 安装 Chrome 扩展」，再到 Chrome 手动加载准备好的文件夹。使用旧版客户端时，可用脚本手动注册连接。[Chrome 扩展配置](extension/README.md#简体中文) · [测试与已知限制](docs/testing.md)
+从 Alpha 3 开始，可以在 Windows 客户端点击「设置 → 安装 Chrome 扩展」，再到 Chrome 手动加载准备好的文件夹。使用旧版客户端时，可用脚本手动注册连接。[Chrome 扩展配置](extension/README.md#简体中文) · [测试与已知限制](docs/testing.md)
 
 按 **P** 打开对照栏，拖选原文或译文，按 **Ctrl+C** 或在文字行内点右键复制。按 **Ctrl+A** 可全选全部对照内容，包括未滚动到的段落。复制文字后预览保持打开，按 **Enter** 仍可复制图片，图片不包含对照栏和选中高亮。
 
