@@ -5,6 +5,7 @@ mod bitmap;
 mod brand;
 mod bridge;
 mod cache;
+mod chrome_setup;
 mod credentials;
 mod document;
 mod engine;
@@ -325,7 +326,7 @@ impl App {
                 redraw(self.main);
                 return;
             }
-            67..=69 => {
+            67..=69 | chrome_setup::ACTION => {
                 // Run the dialog outside APP's mutable borrow. Its nested message
                 // loop must be able to repaint the owner and drain worker messages.
                 if !self.demo {
@@ -1118,6 +1119,10 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, w: usize, l: isize) -> isize 
                 .then(|| (a.cfg.zh(), a.cfg.theme))
         });
         if let Some((zh, theme)) = language {
+            if w == chrome_setup::ACTION {
+                chrome_setup::show(hw, zh);
+                return 0;
+            }
             if w == 69 {
                 let result = glossary::edit(hw, zh, theme);
                 APP.with(|slot| {
@@ -1580,7 +1585,7 @@ mod integration {
                                 app.cfg.microsoft = true;
                                 app.draw(canvas.dc);
                                 if page == 22 {
-                                    for id in [66, 67, 68, 69] {
+                                    for id in [66, 67, 68, 69, chrome_setup::ACTION] {
                                         assert!(app.buttons.iter().any(|b| b.1 == id));
                                     }
                                     assert!(!app.buttons.iter().any(|b| matches!(b.1, 35 | 36)));
@@ -1598,6 +1603,9 @@ mod integration {
                                 app.cfg.microsoft = false;
                             }
                             app.draw(canvas.dc);
+                            if page == 22 {
+                                assert!(app.buttons.iter().any(|b| b.1 == chrome_setup::ACTION));
+                            }
                             if page == setup::PAGE {
                                 for id in [setup::OFFLINE, setup::MICROSOFT, setup::LATER] {
                                     assert!(app.buttons.iter().any(|(_, action)| *action == id));

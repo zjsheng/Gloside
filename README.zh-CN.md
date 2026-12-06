@@ -37,7 +37,7 @@ cargo build --locked --release
 
 加上 `--demo` 可使用自建样例体验。识别和翻译可分别选择 CPU 或 GPU。界面可跟随 Windows 或手动选择简体中文、英语。**翻译缓存默认关闭。** 开启后，原文和译文会暂存在本机内存中。关闭开关或退出应用即可清空。
 
-[Chrome 扩展配置](extension/README.md) · [测试与已知限制](docs/testing.md)
+要在 Chrome 翻译网页，请在从当前源码构建的 Windows 客户端中点击「设置 → 安装 Chrome 扩展」，再到 Chrome 手动加载准备好的文件夹。使用旧版客户端时，可用脚本手动注册连接。[Chrome 扩展配置](extension/README.md#简体中文) · [测试与已知限制](docs/testing.md)
 
 按 **P** 打开对照栏，拖选原文或译文，按 **Ctrl+C** 或在文字行内点右键复制。按 **Ctrl+A** 可全选全部对照内容，包括未滚动到的段落。复制文字后预览保持打开，按 **Enter** 仍可复制图片，图片不包含对照栏和选中高亮。
 

@@ -26,7 +26,7 @@ use windows_sys::Win32::{
     System::{Pipes::*, Threading::*},
 };
 
-const HOST: &str = "com.gloside.translate";
+pub(crate) const HOST: &str = "com.gloside.translate";
 const MAX_PACKET: usize = 128 * 1024;
 enum Request {
     Provider,
@@ -275,10 +275,17 @@ fn relay(name: &str, input: &Value) -> ResultText<Value> {
         .ok_or_else(|| "desktop closed".into())
 }
 
+pub(crate) fn manifest_path() -> io::Result<PathBuf> {
+    Ok(PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or_else(|| {
+        io::Error::new(io::ErrorKind::NotFound, "LOCALAPPDATA is unavailable")
+    })?)
+        .join("Gloside")
+        .join("chrome")
+        .join(format!("{HOST}.json")))
+}
+
 pub fn host(origin: &str) -> ResultText<()> {
-    let path = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or("No app directory")?)
-        .join("Gloside/chrome")
-        .join(format!("{HOST}.json"));
+    let path = manifest_path().map_err(|_| "No app directory")?;
     let manifest: Value =
         serde_json::from_slice(&fs::read(path).map_err(|_| "Host not registered")?)
             .map_err(|_| "Invalid registration")?;

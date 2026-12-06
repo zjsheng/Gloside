@@ -8,15 +8,19 @@ Open **Settings → Term center → Personal terms** in the Windows app to save 
 
 ## Setup on Windows
 
-1. Build the Windows application and prepare its local translation model and runtime or enable Microsoft in Settings. Keep the desktop app running. See the [engine notes](../docs/engine.md).
-2. Open `chrome://extensions`, enable Developer mode and select **Load unpacked**. Choose this repository's **extension** directory. Copy the extension ID shown on the card.
-3. From the repository root in PowerShell, run the command below. Replace the placeholder with the exact ID from Chrome. The default binary is the release build. If you use a different build, add `-ExePath 'path\to\gloside.exe'` and run that same binary on the desktop.
+1. Open **Settings → Install Chrome extension** in Gloside. The button prepares the extension files and registers this copy of Gloside for the current Windows user. Select **OK** to open the folder.
+2. In Chrome, open `chrome://extensions`, enable **Developer mode** and select **Load unpacked**. Choose `%LOCALAPPDATA%\Gloside\chrome\extension`. If you installed a previous unpacked copy from a different folder, remove that copy first.
+3. Keep Gloside running with the offline model ready or Microsoft configured. Refresh the page and click the floating Gloside button. Click again to cancel or restore the original. Hover over it and select **Translation settings** to choose the direction or check the engine.
+
+After a desktop update, use the same button to refresh the files, then select **Reload** on Chrome's extension card and refresh open pages. Repeat the desktop setup if you move Gloside. The button requires a desktop build that includes this feature.
+
+### Manual setup for older builds and developers
+
+Load this repository's **extension** folder in Chrome and use its displayed ID. Run the command from the repository root. For an installed copy, add `-ExePath 'path\to\gloside.exe'` and run that same copy on the desktop.
 
 ```powershell
 .\tools\register-chrome.ps1 -ExtensionId '<extension-id>'
 ```
-
-4. Click the floating button to translate the page using the desktop engine. Click again to cancel or restore the original. Hover over it and select **Translation settings** to choose the direction manually or check the engine before translating.
 
 Registration writes a native host manifest under the current user's local application data and an HKCU Chrome native messaging entry. It allows only the specified extension ID. Register again after moving the executable or changing the extension ID. To remove registration, run `.\tools\register-chrome.ps1 -Unregister`. Remove the unpacked extension in Chrome separately.
 
@@ -39,10 +43,11 @@ The button shows a progress ring while working and a checkmark when translations
 
 在桌面端的 **偏好设置 → 术语中心 → 个人术语** 保存中英文词对。网页和截图翻译共用这份[术语库](../README.zh-CN.md#自定义术语库)，两种引擎都支持双向匹配。修改后先点「恢复原文」，再点「翻译此页」即可更新译文。
 
-1. 按[引擎说明](../docs/engine.md)准备本地翻译模型和运行库，或在桌面端设置中启用微软翻译。保持客户端运行。
-2. 打开 Chrome 扩展管理页，启用开发者模式，点击「加载已解压的扩展程序」，选择仓库中的 extension 文件夹，复制扩展 ID。
-3. 在仓库根目录运行上方 PowerShell 命令，用实际 ID 替换占位符。默认使用 release 版，其他版本请用 -ExePath 指定正在运行的 gloside.exe。脚本只在当前 Windows 账户注册该扩展 ID。移动程序或更换 ID 后需重新注册。卸载时先运行上方带 -Unregister 的命令，再从 Chrome 移除扩展。
-4. 点击悬浮球直接翻译，再点一次取消或恢复原文。默认根据网页正文判断中英方向。鼠标悬停后点击旁边的「翻译设置」，可手动指定当前页面的翻译方向。
+1. 在 Gloside 中打开「设置 → 安装 Chrome 扩展」。按钮会准备扩展文件，并为当前 Windows 账户配置本机连接。点「确定」即可打开扩展文件夹。
+2. 在 Chrome 地址栏打开 `chrome://extensions`，开启「开发者模式」，点击「加载已解压的扩展程序」，选择 `%LOCALAPPDATA%\Gloside\chrome\extension`。如果先前从其他目录手动加载过 Gloside，请先移除那份扩展。
+3. 保持 Gloside 运行，并准备好本地翻译模型或配置微软翻译。刷新网页后点击悬浮按钮开始翻译，再点一次即可取消或恢复原文。鼠标悬停后打开「翻译设置」，可查看当前引擎并切换方向。
+
+桌面端更新后，再点一次「安装 Chrome 扩展」更新文件，然后在 Chrome 扩展管理页重载扩展并刷新网页。移动客户端文件后也请重新配置。旧版客户端可从仓库加载 `extension` 文件夹，再参考上方 PowerShell 命令，使用实际扩展 ID 和当前运行的 `gloside.exe` 路径注册。移除连接时运行带 `-Unregister` 的命令，并在 Chrome 中移除扩展。
 
 扩展仅处理当前页面的主文档，排除表单、可编辑控件、隐藏内容与代码。每批最多 8 段、合计 1500 个 UTF-16 单位，单段超过 1100 个 UTF-8 字节会跳过。受保护页面、内嵌框架及部分特殊布局不支持。扩展将原文和方向发给本机翻译程序，不持久保存翻译记录。微软模式下，桌面端会将网页文字发给 Azure，可能产生费用。扩展不接触密钥。普通正文仍可能含隐私，插入页面的译文也可被该网站读取，请避开敏感页面。
 

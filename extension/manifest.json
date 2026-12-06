@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "Gloside for Chrome",
   "version": "0.1.3",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA2EzHUvlMa5gzkIpJZ8jMLB6Z9yToG1gBN6DpWqxHJUE2wN9M0jaItHTlXmLXBrNjZk2V9PXxCCzsMzlP/vVysj87ys1OWZl3ylI+pD9quWB+TUbpqLW0vvXYtnIBOF35j5QlhuwEA6Oyk2qKPSETEU1tmtLFPCMLES7IzIad5Lj7VmJstXLVWVa4AjPwFyi9hNwFVWwp1IJ0G9KUOtIGB2PFUayQdyrJxXzR/0H4DfhHCjEblh5kmw1XRDgiYmQM9Q8zLMPHR4EDw29QWWXT1MeU2gi8u/uyBcnFnbSKynYoPY+MmoqtVLETuvT2A1ZLOkRn4+UvxyyFda7Gp6xtzwIDAQAB",
   "description": "Translate English and Simplified Chinese web text side by side using Gloside on your PC.",
   "permissions": ["activeTab", "scripting", "nativeMessaging", "storage"],
   "content_scripts": [{

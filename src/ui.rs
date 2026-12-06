@@ -1150,6 +1150,15 @@ impl Canvas {
                 DT_LEFT,
             );
             self.setup_button(
+                crate::chrome_setup::ACTION,
+                570,
+                548,
+                200,
+                30,
+                tr("安装 Chrome 扩展", "Install Chrome extension"),
+                false,
+            );
+            self.setup_button(
                 crate::setup::OPEN,
                 782,
                 548,
