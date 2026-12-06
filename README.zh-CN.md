@@ -22,6 +22,18 @@
 
 ## 试用预览版
 
+**让 AI 帮你安装。** 把下面这段提示词复制给能在你电脑上执行命令的 AI 助手。
+
+```text
+请在这台 Windows x64 电脑上安装或更新 Gloside。
+从 https://github.com/zjsheng/Gloside/releases 下载最新版本（含预览版）的安装 EXE，
+用同一版本的 SHA256SUMS.txt 校验后再运行。
+如果 Gloside 正在运行，先通过「设置 → 退出应用」退出。原地更新已有安装，保留设置和模型。
+打开 Gloside。如果还没配置翻译，请选择「下载并使用本地翻译」，完成约 1.14 GiB 的离线模型下载。
+遇到 Windows 审批提示时留给我操作。
+完成后请告诉我安装版本、安装位置和翻译是否已就绪。
+```
+
 在 Windows x64 上双击 `Gloside-…-windows-x64-setup.exe`，按向导安装到当前用户。如果安装程序提示缺少运行库，请从[微软官网](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)安装或修复 14.50.35719.0 或更新版本的 Visual C++ v14 x64 运行库，再重试安装。可在 Windows「已安装的应用」中卸载 Gloside，偏好设置、已下载的模型和已保存的 Azure 密钥会保留。
 
 如果使用便携版，请解压整个 ZIP，再双击 `gloside.exe`。便携版依赖系统中的 [Microsoft Visual C++ v14 x64 运行库](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/)。

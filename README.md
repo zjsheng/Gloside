@@ -22,6 +22,19 @@ Click the language bar on **Translate** to swap languages. Live usage covers Glo
 
 ## Try the preview
 
+**Install with an AI assistant.** Copy this prompt into an assistant that can run commands on your Windows PC.
+
+```text
+Install or update Gloside on this Windows x64 PC. Get the newest setup EXE,
+including previews, from https://github.com/zjsheng/Gloside/releases.
+Verify it against SHA256SUMS.txt from the same release before running it.
+If Gloside is running, exit it through Settings → Quit Gloside. Update any
+existing installation in place and keep its settings and models.
+Launch Gloside. If translation is unconfigured, choose Download and use offline
+to install the offline models (about 1.14 GiB). Leave Windows approval prompts for me.
+Report the installed version, location and whether translation is ready.
+```
+
 On Windows x64, run `Gloside-…-windows-x64-setup.exe` to install for your Windows account. If prompted, install or repair the [Microsoft Visual C++ v14 x64 Redistributable](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/) version 14.50.35719.0 or later and retry setup. Uninstall from Windows **Installed apps**. Your settings, downloaded models and saved Azure credential are kept.
 
 For portable use, extract the whole ZIP and open `gloside.exe`. The ZIP requires the [Microsoft Visual C++ v14 Redistributable for x64](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist/).
