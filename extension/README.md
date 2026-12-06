@@ -20,13 +20,17 @@ Open **Settings → Term center → Personal terms** in the Windows app to save 
 
    ![Chrome Extensions page with Developer mode enabled, shown in Simplified Chinese](../docs/chrome-extension/chrome-developer-mode.png)
 
-4. Select **Load unpacked** at the top left. If you previously loaded Gloside from another folder, remove that copy first. Paste the path below into the folder picker’s address bar and press **Enter**, then click **Select Folder**. The extensions page should now show **Gloside for Chrome**.
+4. Select **Load unpacked** at the top left. If you previously loaded Gloside from another folder, remove that copy first. Paste the path below into the folder picker’s address bar and press **Enter**, then click **Select Folder**.
 
    ![Chrome Extensions page showing the Load unpacked button at the top left, in Simplified Chinese](../docs/chrome-extension/chrome-load-unpacked.png)
 
    ```text
    %LOCALAPPDATA%\Gloside\chrome\extension
    ```
+
+   Confirm that the extensions page shows **Gloside for Chrome** and that the switch on the card is on.
+
+   ![Gloside for Chrome is loaded and enabled in Chrome](../docs/chrome-extension/chrome-extension-loaded.png)
 
 5. Keep Gloside running with the offline model ready or Microsoft configured. Refresh a web page and click the floating Gloside button. Click again to cancel or restore the original. Hover over it and select **Translation settings** to choose the direction or check the engine.
 
@@ -73,13 +77,17 @@ The button shows a progress ring while working and a checkmark when translations
 
    ![Chrome 扩展管理页右上角的开发者模式已打开](../docs/chrome-extension/chrome-developer-mode.png)
 
-4. 点左上角的「加载未打包的扩展程序」。如果先前从其他目录加载过 Gloside，请先移除那份扩展。把下面的路径粘贴到文件夹选择窗口的地址栏，按 **Enter**，再点「选择文件夹」。加载后，扩展列表会显示 **Gloside for Chrome**。
+4. 点左上角的「加载未打包的扩展程序」。如果先前从其他目录加载过 Gloside，请先移除那份扩展。把下面的路径粘贴到文件夹选择窗口的地址栏，按 **Enter**，再点「选择文件夹」。
 
    ![Chrome 扩展管理页左上角的加载未打包的扩展程序按钮](../docs/chrome-extension/chrome-load-unpacked.png)
 
    ```text
    %LOCALAPPDATA%\Gloside\chrome\extension
    ```
+
+   确认扩展列表出现 **Gloside for Chrome**，且卡片右下角的开关已开启。
+
+   ![Chrome 扩展管理页显示 Gloside for Chrome 已加载并启用](../docs/chrome-extension/chrome-extension-loaded.png)
 
 5. 保持 Gloside 运行，并准备好本地翻译模型或配置微软翻译。刷新网页后点击悬浮按钮开始翻译，再点一次即可取消或恢复原文。鼠标悬停后打开「翻译设置」，可查看当前引擎并切换方向。
 
