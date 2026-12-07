@@ -253,7 +253,14 @@ impl Glossary {
 
     // Preserve the normal Q4 paragraph budget unless a split bisects a term.
     pub fn clauses(&self, s: &str) -> Vec<String> {
-        let mut parts = crate::paragraph::clauses(s);
+        self.keep_terms_together(s, crate::paragraph::clauses(s))
+    }
+
+    pub fn sentences(&self, s: &str) -> Vec<String> {
+        self.keep_terms_together(s, crate::paragraph::sentences(s))
+    }
+
+    fn keep_terms_together(&self, s: &str, mut parts: Vec<String>) -> Vec<String> {
         if parts.len() < 2 || self.is_empty() {
             return parts;
         }

@@ -56,15 +56,23 @@ pub fn clauses(text: &str) -> Vec<String> {
                 };
                 // Keep a leading date or numbered date with its predicate.
                 let prefix = &s[..byte];
-                if soft
-                    && prefix
-                        .chars()
-                        .filter(|c| ('\u{3400}'..='\u{9fff}').contains(c))
-                        .take(6)
-                        .count()
-                        < 6
-                {
-                    continue;
+                if soft {
+                    let clause = prefix
+                        .rsplit(['。', '！', '？', '；', ';'])
+                        .next()
+                        .unwrap_or("");
+                    if ["如果", "除非", "只有", "只要", "一旦", "即使", "无论", "假如", "倘若"]
+                        .iter()
+                        .any(|word| clause.contains(word))
+                        || prefix
+                            .chars()
+                            .filter(|c| ('\u{3400}'..='\u{9fff}').contains(c))
+                            .take(6)
+                            .count()
+                            < 6
+                    {
+                        continue;
+                    }
                 }
                 let cut = (soft, n.abs_diff(2 * (i + 1)), end);
                 if best.is_none_or(|old| cut < old) {
@@ -84,6 +92,61 @@ pub fn clauses(text: &str) -> Vec<String> {
     out
 }
 
+/// OCR line breaks have already been removed. Keep commas, semicolons, and
+/// punctuation inside quotes with the rest of the sentence.
+pub fn sentences(text: &str) -> Vec<String> {
+    let mut parts = Vec::new();
+    let mut start = 0;
+    let mut depth = 0usize;
+    let mut chars = text.char_indices().peekable();
+    while let Some((_, ch)) = chars.next() {
+        match ch {
+            '(' | '（' | '「' | '『' | '【' | '[' | '“' | '《' => depth += 1,
+            ')' | '）' | '」' | '』' | '】' | ']' | '”' | '》' => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+        if depth == 0 && matches!(ch, '。' | '！' | '？' | '!' | '?') {
+            while chars.peek().is_some_and(|&(_, c)| {
+                c.is_whitespace() || matches!(c, '。' | '！' | '？' | '!' | '?')
+            }) {
+                chars.next();
+            }
+            let end = chars.peek().map_or(text.len(), |&(i, _)| i);
+            parts.push(text[start..end].to_owned());
+            start = end;
+        }
+    }
+    if start < text.len() {
+        parts.push(text[start..].to_owned());
+    }
+    parts
+}
+
+fn chinese_document_wrap(a: &Block, b: &Block) -> bool {
+    let [left, top, right, bottom] = a.rect;
+    let [next_left, next_top, next_right, next_bottom] = b.rect;
+    let (h, next_h) = (bottom - top, next_bottom - next_top);
+    let gap = next_top - bottom;
+    let w = right - left;
+    let next_w = next_right - next_left;
+    let short_end = next_right < right && b.text.trim_end().ends_with(['。', '！', '？']);
+    // Body rows often have double line spacing and a two-character first-line
+    // indent. Long rows share the right edge, while the final row can be short.
+    h > 0
+        && next_h > 0
+        && (short_end || h.min(next_h) * 3 >= h.max(next_h) * 2)
+        && (0..=h * 4 / 3).contains(&gap)
+        && (-h / 2..=h.max(next_h) * 3).contains(&(left - next_left))
+        && (short_end || (right - next_right).abs() <= h * 4)
+        && (right.min(next_right) - left.max(next_left)) * 2 >= next_w.min(w)
+        && !list_item(&b.text)
+        && a.text
+            .chars()
+            .filter(|&c| ('\u{3400}'..='\u{9fff}').contains(&c))
+            .count()
+            >= 16
+}
+
 fn continuation(a: &Block, b: &Block, english: bool) -> bool {
     let [x, y, r, bottom] = a.rect;
     let [nx, ny, nr, nb] = b.rect;
@@ -91,6 +154,10 @@ fn continuation(a: &Block, b: &Block, english: bool) -> bool {
     let (w, nw) = (r - x, nr - nx);
     let scale = h.max(nh);
     let gap = ny - bottom;
+    let (first, next) = (a.text.trim(), b.text.trim());
+    let listed = list_item(first);
+    let hanging_indent =
+        !english && listed && w >= 10 * h && (h / 3..=h * 3 / 2).contains(&(nx - x));
     // OCR boxes may overlap a little even when the baselines are distinct.
     if h.min(nh) <= 0
         || h.min(nh) * 10 < scale * 7
@@ -100,16 +167,15 @@ fn continuation(a: &Block, b: &Block, english: bool) -> bool {
         || gap > if english { scale * 3 / 4 } else { scale / 2 }
         || w < h * 6
         || nw < if english { nh } else { nh * 2 }
-        || ((x - nx).abs() * 2 > scale && (x + r - nx - nr).abs() > scale)
+        || (!hanging_indent && (x - nx).abs() * 2 > scale && (x + r - nx - nr).abs() > scale)
         || (r.min(nr) - x.max(nx)) * 4 < w.min(nw) * 3
     {
         return false;
     }
-    let (first, next) = (a.text.trim(), b.text.trim());
     if first.is_empty()
         || next.is_empty()
         || first.ends_with(['.', '!', '?', '。', '？', '！', ':', '：', ';', '；', '…'])
-        || (!english && list_item(first))
+        || (!english && listed && !hanging_indent)
         || list_item(next)
         || !next.chars().any(char::is_alphabetic)
     {
@@ -118,11 +184,21 @@ fn continuation(a: &Block, b: &Block, english: bool) -> bool {
     // A very short final line is plausible if it closes the sentence.
     if nw * 2 < w
         && !next.ends_with(['.', '!', '?', '。', '？', '！'])
-        && !(english && w >= 20 * h && list_item(first) && (x - nx).abs() * 2 <= scale)
+        && !(english && w >= 20 * h && listed && (x - nx).abs() * 2 <= scale)
     {
         return false;
     }
     if english {
+        // Heading glyphs typically have more height and a larger gap below
+        // them than adjacent rows in the same Chinese paragraph.
+        if !listed
+            && first.chars().count() <= 20
+            && h * 6 >= nh * 7
+            && gap * 2 >= nh
+            && w * 4 <= nw * 3
+        {
+            return false;
+        }
         // Chinese source. Avoid joining short menu items and field names.
         first
             .chars()
@@ -130,10 +206,19 @@ fn continuation(a: &Block, b: &Block, english: bool) -> bool {
             .count()
             >= 10
     } else {
-        // A lowercase continuation is a strong signal of a visual wrap.
+        // A wrapped line can start with a product name after a preposition
+        // or participle, even though its first letter is uppercase.
+        let unfinished = matches!(
+            first.split_whitespace().last(),
+            Some(
+                "a" | "an" | "the" | "using" | "on" | "in" | "with" | "via" | "through"
+                    | "from" | "for" | "by" | "to" | "and" | "or" | "unless"
+            )
+        );
         first.split_whitespace().count() >= 3
             && first.len() >= 16
             && (next.starts_with(|c: char| c.is_ascii_lowercase())
+                || unfinished
                 || first.ends_with([',', '—', '-', '–']))
     }
 }
@@ -157,6 +242,14 @@ fn separator(a: &str, b: &str, english: bool) -> &'static str {
 }
 
 pub fn group(blocks: Vec<Block>, english: bool) -> Vec<Block> {
+    group_rows(blocks, english, false)
+}
+
+pub fn group_chinese_document(blocks: Vec<Block>) -> Vec<Block> {
+    group_rows(blocks, true, true)
+}
+
+fn group_rows(blocks: Vec<Block>, english: bool, chinese_document: bool) -> Vec<Block> {
     // An indented list can have the same line spacing as body text. Repeated
     // short, separate rows are independent labels even without punctuation.
     if crate::sidebar::is_list(blocks.iter().map(|b| b.rect)) {
@@ -171,14 +264,15 @@ pub fn group(blocks: Vec<Block>, english: bool) -> Vec<Block> {
         // filters the resulting blocks only after all geometry has been read.
         while let Some(next) = blocks.get(end) {
             let last = &blocks[end - 1];
-            if !continuation(last, next, english)
+            if !(continuation(last, next, english)
+                || chinese_document && chinese_document_wrap(last, next))
                 || !crate::filter::should_translate(&last.text, english)
                 || !crate::filter::should_translate(&next.text, english)
             {
                 break;
             }
             let sep = separator(last.text.trim_end(), next.text.trim_start(), english);
-            if paragraph.text.len() + sep.len() + next.text.len() > 1100 {
+            if !chinese_document && paragraph.text.len() + sep.len() + next.text.len() > 1100 {
                 break;
             }
             let [x, y, r, b] = next.rect;
@@ -256,6 +350,61 @@ mod tests {
     }
 
     #[test]
+    fn chinese_document_joins_spaced_indented_rows_before_splitting_sentences() {
+        let rows = vec![
+            line([34, 13, 280, 25], "各地区要根据实际情况制定实施计划。主管部门要发"),
+            line([2, 40, 279, 58], "挥牵头作用，会同相关部门完善协调机制；同时按计划"),
+            line([2, 70, 197, 86], "做好阶段评估。"),
+            line([34, 115, 140, 132], "下一节"),
+        ];
+        let grouped = group_chinese_document(rows);
+        assert_eq!(grouped.len(), 2);
+        assert_eq!(grouped[0].rect, [2, 13, 280, 86]);
+        assert_eq!(
+            sentences(&grouped[0].text),
+            [
+                "各地区要根据实际情况制定实施计划。",
+                "主管部门要发挥牵头作用，会同相关部门完善协调机制；同时按计划做好阶段评估。",
+            ],
+        );
+        let quoted = "保留“处理中！请稍候”的提示。完成了吗？！ 接下来核对版本 2.1。";
+        let parts = sentences(quoted);
+        assert_eq!(parts.len(), 3);
+        assert_eq!(parts.concat(), quoted);
+    }
+
+    #[test]
+    fn bullet_wrap_keeps_the_prohibition_and_its_object_together() {
+        let result = group(
+            vec![
+                line([22, 157, 825, 180], "• Share the translator. Two Chrome test tabs using"),
+                line([40, 182, 848, 203], "Native Messaging shared the translation process."),
+                line([23, 310, 790, 331], "• Keep online translation explicit. The design forbids"),
+                line([41, 335, 800, 355], "automatic cloud fallback. A failed request never switches"),
+                line([41, 358, 646, 381], "providers. Credentials stay outside the repository."),
+            ],
+            false,
+        );
+        assert_eq!(result.len(), 2);
+        assert!(result[0].text.contains("using Native Messaging"));
+        assert!(result[1].text.contains("forbids automatic cloud fallback"));
+        assert!(result[1].text.contains("never switches providers"));
+    }
+
+    #[test]
+    fn chinese_heading_stays_out_of_the_following_sentence() {
+        let result = group(
+            vec![
+                line([19, 23, 295, 48], "翻译质量与资源占用测试"),
+                line([19, 63, 451, 83], "第一次运行包含模型加载，第二次运行复用已加载的模型。"),
+            ],
+            true,
+        );
+        assert_eq!(result.len(), 2);
+        assert_eq!(result[0].text, "翻译质量与资源占用测试");
+    }
+
+    #[test]
     fn chinese_numbered_paragraphs_keep_dates_and_short_tails() {
         let lines = vec![
             line([18, 303, 736, 319], "1、请在截止日期前更新资料并选择其他"),
@@ -306,6 +455,9 @@ mod tests {
         let split = clauses(&long);
         assert_eq!(split.len(), 2);
         assert_eq!(split.concat(), long);
+        let part = sentence.trim_end_matches('。');
+        let conditional = format!("除非{part}，否则{part}。");
+        assert_eq!(clauses(&conditional), vec![conditional]);
         for label in ["3、查看详情", "预计费用为1,200.50元。", "无需更新。"] {
             assert_eq!(clauses(label), vec![label]);
         }

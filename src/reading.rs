@@ -19,9 +19,8 @@ pub unsafe fn bilingual(
     lines: &[Line],
     sources: &[[i32; 4]],
     area: bool,
-) -> (Image, usize) {
+) -> (Image, Vec<usize>) {
     let mut body = Vec::new();
-    let mut labels = Vec::new();
     if area && lines.len() <= 12 {
         for (i, line) in lines.iter().enumerate() {
             if passage(line, sources, im.w) {
@@ -32,12 +31,16 @@ pub unsafe fn bilingual(
     if !body.is_empty() && body.len() <= 3 {
         let width = im.w.max(320);
         if let Some((out, top)) = reading_sheet(&im, width, lines, &body) {
-            for (i, l) in lines.iter().enumerate() {
-                if !body.contains(&i) {
-                    labels.push(l.clone());
-                }
-            }
-            let omitted = annotate_with_sources(&im, &labels, sources).len();
+            let (indices, labels): (Vec<_>, Vec<_>) = lines
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| !body.contains(i))
+                .map(|(i, line)| (i, line.clone()))
+                .unzip();
+            let mut omitted: Vec<_> = annotate_with_sources(&im, &labels, sources)
+                .into_iter()
+                .map(|i| indices[i])
+                .collect();
             fill(out.dc, rect(0, 0, width, top), 0xffffff);
             if BitBlt(
                 out.dc,
@@ -53,7 +56,9 @@ pub unsafe fn bilingual(
             {
                 return (out, omitted);
             }
-            return (im, omitted + body.len());
+            omitted.extend(body);
+            omitted.sort_unstable();
+            return (im, omitted);
         }
     }
     let missing = if sources.is_empty() {
@@ -61,7 +66,7 @@ pub unsafe fn bilingual(
     } else {
         annotate_with_sources(&im, lines, sources)
     };
-    (im, missing.len())
+    (im, missing)
 }
 unsafe fn reading_sheet(
     im: &Image,
@@ -130,7 +135,7 @@ mod tests {
                 "译文应当连在一起显示，在下一行继续，而不散落在选区四周。".into(),
             )];
             let (out, n) = bilingual(im, &lines, &[[2, 1, 419, 37], [4, 37, 418, 74]], true);
-            assert_eq!(n, 0);
+            assert!(n.is_empty());
             assert!(out.h > 75);
             assert_eq!(out.crop(rect(0, 0, 420, 75)).unwrap().bmp(), before);
         }

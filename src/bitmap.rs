@@ -337,6 +337,18 @@ impl Image {
         }
         Ok(target)
     }
+    pub(crate) unsafe fn pixels(&self) -> &[u32] {
+        GdiFlush();
+        std::slice::from_raw_parts(self.bits.cast(), (self.w * self.h) as usize)
+    }
+    pub(crate) unsafe fn from_pixels(w: i32, h: i32, pixels: &[u32]) -> Result<Self, String> {
+        let image = Self::new(w, h)?;
+        if pixels.len() != (w * h) as usize {
+            return Err("Invalid pixel data".into());
+        }
+        copy_nonoverlapping(pixels.as_ptr(), image.bits.cast(), pixels.len());
+        Ok(image)
+    }
     /// Scan a bounded strip of the DIB without a GetPixel round trip per sample.
     pub unsafe fn blank_until(&self, strip: RECT, paper: u32) -> i32 {
         GdiFlush();
@@ -432,6 +444,7 @@ fn overlaps(a: RECT, b: RECT) -> bool {
     a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top
 }
 pub type Line = ([i32; 4], String, String);
+mod table;
 /// Original OCR bounds include untranslated text and results still in flight.
 /// Keep them reserved while rendering a partial preview, too.
 pub unsafe fn annotate(im: &Image, lines: &[Line]) -> Vec<usize> {
@@ -495,21 +508,41 @@ fn reserved([x, y, r, b]: [i32; 4]) -> RECT {
     rect(x - 1, y - 1, r - x + 2, b - y + 2)
 }
 unsafe fn layout(im: &Image, lines: &[Line], sources: &[[i32; 4]]) -> Vec<Option<Tag>> {
-    let mut used: Vec<_> = sources.iter().copied().map(reserved).collect();
     // Support callers without a full OCR snapshot.
-    if sources.is_empty() {
-        used.extend(lines.iter().map(|line| reserved(line.0)));
-    }
+    let boxes = sources.iter().copied().chain(
+        lines
+            .iter()
+            .filter(|_| sources.is_empty())
+            .map(|line| line.0),
+    );
+    let tables = table::detect(boxes.clone(), im.w, im.h);
+    let mut used: Vec<_> = boxes.map(reserved).collect();
     lines
         .iter()
-        .map(|(src, _, s)| {
-            let tag = place(im, *src, s, &used)?;
+        .map(|(src, original, s)| {
+            let cell = tables.cells.get(src);
+            if cell.is_some() && original.trim() == s.trim() {
+                return None;
+            }
+            let slot = |bounds| {
+                !used.iter().any(|u| overlaps(bounds, *u))
+                    && cell.map_or_else(
+                        || !tables.bands.iter().any(|band| overlaps(bounds, *band)),
+                        |cell| {
+                            bounds.left >= cell.left
+                                && bounds.right <= cell.right
+                                && bounds.top >= cell.top
+                                && bounds.bottom <= cell.bottom
+                        },
+                    )
+            };
+            let tag = place(im, *src, s, slot)?;
             used.push(tag.bounds);
             Some(tag)
         })
         .collect()
 }
-unsafe fn place(im: &Image, src: [i32; 4], s: &str, used: &[RECT]) -> Option<Tag> {
+unsafe fn place(im: &Image, src: [i32; 4], s: &str, slot: impl Fn(RECT) -> bool) -> Option<Tag> {
     let t = wide(s);
     let preferred = ((src[3] - src[1]) * 3 / 4).clamp(14, 26);
     let sizes = [
@@ -526,7 +559,7 @@ unsafe fn place(im: &Image, src: [i32; 4], s: &str, used: &[RECT]) -> Option<Tag
                 continue;
             }
             let old = font(im.dc, px, true);
-            let result = measure_and_place(im, src, &t, used, px, phase);
+            let result = measure_and_place(im, src, &t, &slot, px, phase);
             unfont(im.dc, old);
             if result.is_some() {
                 return result;
@@ -539,7 +572,7 @@ unsafe fn measure_and_place(
     im: &Image,
     src: [i32; 4],
     t: &[u16],
-    used: &[RECT],
+    slot: &impl Fn(RECT) -> bool,
     px: i32,
     phase: u8,
 ) -> Option<Tag> {
@@ -594,7 +627,7 @@ unsafe fn measure_and_place(
                 && c >= 0
                 && bounds.right <= im.w
                 && bounds.bottom <= im.h
-                && !used.iter().any(|u| overlaps(bounds, *u)))
+                && slot(bounds))
             .then_some(Tag { bounds, px, flags })
         })
     };
@@ -631,6 +664,36 @@ unsafe fn measure_and_place(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn repeated_table_rows_keep_tags_in_their_cell() {
+        unsafe {
+            let im = Image::new(720, 280).unwrap();
+            let cells: Vec<_> = (0..4)
+                .flat_map(|i| {
+                    let y = 54 + i * 30;
+                    [[25, y, 95, y + 25], [230, y, 280, y + 25]]
+                })
+                .collect();
+            let lines = vec![
+                (cells[0], "测量".into(), "Time".into()),
+                (
+                    cells[1],
+                    "耗时".into(),
+                    "The translator reports a particularly long latency measurement here".into(),
+                ),
+                ([25, 25, 180, 52], "测试".into(), "Testing results".into()),
+            ];
+            let tags = layout(&im, &lines, &cells);
+            let first = &tags[0].as_ref().unwrap().bounds;
+            assert!(first.top >= 56 && first.bottom <= 77 && first.right < 230);
+            assert!(tags[1].is_none());
+            if let Some(tag) = &tags[2] {
+                assert!(tag.bounds.bottom <= 54 || tag.bounds.top >= 169);
+            }
+        }
+    }
+
     fn dense_ui() -> Vec<Line> {
         let labels = [
             ("Connection settings", "连接设置", 148),
@@ -699,7 +762,7 @@ mod tests {
             )];
             let (sheet, omitted) =
                 crate::reading::bilingual(im, &lines, &[[2, 1, 419, 37], [4, 37, 418, 74]], true);
-            assert_eq!(omitted, 0);
+            assert!(omitted.is_empty());
             assert!(sheet.h > 75);
             check("aa-reading", &sheet, 76);
             let im = Image::new(260, 78).unwrap();

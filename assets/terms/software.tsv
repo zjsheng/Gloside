@@ -11,6 +11,15 @@ build pipeline	构建流水线
 call stack	调用栈
 circular dependency	循环依赖
 cold start	冷启动	application|app|serverless|server|function instance|startup latency|cloud function|container|process startup|cold start time|cold start latency	应用|程序|软件|服务器|云函数|容器|进程|启动耗时|启动时间|启动延迟
+warm latency	热运行延迟
+warm start latency	热启动延迟
+warm ms	热运行耗时（ms）
+startup delay	启动延迟
+working set MiB	工作集（MiB）
+VRAM MiB	显存（MiB）
+comparison panel	对照栏
+automatic cloud fallback	自动回退到云端
+translation results that do not fit	放不下的译文
 command-line argument	命令行参数
 command-line interface	命令行界面
 compiler optimization	编译器优化

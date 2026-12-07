@@ -216,6 +216,7 @@ fn session_key() -> Result<String> {
 // One Vulkan worker shares the model across bounded screen translation requests.
 // Each slot retains the same context limit as the serial CPU worker.
 pub const GPU_SLOTS: usize = 4;
+pub const MAX_BLOCK_BYTES: usize = 1100;
 const SLOT_CONTEXT: usize = 2048;
 struct Translator {
     worker: Worker,
@@ -375,6 +376,18 @@ impl Translator {
         .to_string();
         let response = self.http("POST", "/v1/chat/completions", &body, DEADLINE)?;
         let answer = &response["choices"][0];
+        if answer["finish_reason"] == "length" {
+            if lines.len() > 1 {
+                return self.split_batch(lines, english);
+            }
+            if lines[0].len() >= 96 {
+                let (left, right) = split_text(&lines[0], lines[0].len() / 2);
+                if !left.trim().is_empty() && !right.trim().is_empty() {
+                    let parts = [left.trim().to_owned(), right.trim().to_owned()];
+                    return Ok(vec![self.split_batch(&parts, english)?.join(" ")]);
+                }
+            }
+        }
         if answer["finish_reason"] != "stop" {
             return Err("Incomplete translation.".into());
         }
@@ -407,6 +420,10 @@ impl Translator {
         if lines.len() == 1 {
             return Err("Unexpected translation line count.".into());
         }
+        self.split_batch(lines, english)
+    }
+
+    fn split_batch(&self, lines: &[String], english: bool) -> Result<Vec<String>> {
         let mid = lines.len() / 2;
         let mut result = self.batch(&lines[..mid], english)?;
         result.extend(self.batch(&lines[mid..], english)?);
@@ -610,6 +627,25 @@ impl Engine {
         if lines.is_empty() {
             return Ok(Vec::new());
         }
+        if lines.iter().any(|s| s.len() > MAX_BLOCK_BYTES) {
+            let mut parts = Vec::new();
+            let mut ranges = Vec::with_capacity(lines.len());
+            for line in lines {
+                let start = parts.len();
+                let mut rest = line.trim();
+                while rest.len() > MAX_BLOCK_BYTES {
+                    let (part, tail) = split_text(rest, MAX_BLOCK_BYTES);
+                    parts.push(part.trim_end().to_owned());
+                    rest = tail.trim_start();
+                }
+                parts.push(rest.to_owned());
+                ranges.push(start..parts.len());
+            }
+            // Keep the original paragraph and rectangle associated with one
+            // result even if inference needs multiple requests to translate it.
+            let answers = self.translate(&parts, to_english, gpu)?;
+            return Ok(ranges.into_iter().map(|r| answers[r].join(" ")).collect());
+        }
         let batches = split_batches(lines, to_english)?;
         if to_english {
             if let Some(labels) = lines
@@ -656,19 +692,43 @@ impl Engine {
     }
 }
 
+fn split_text(text: &str, limit: usize) -> (&str, &str) {
+    let mut end = limit.min(text.len());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut whitespace = None;
+    let mut sentence = None;
+    for (i, ch) in text[..end].char_indices() {
+        if i < end / 2 {
+            continue;
+        }
+        if ch.is_whitespace() {
+            whitespace = Some(i);
+        }
+        let after = i + ch.len_utf8();
+        if matches!(ch, '。' | '！' | '？')
+            || matches!(ch, '.' | '!' | '?') && text[after..].starts_with(char::is_whitespace)
+        {
+            sentence = Some(after);
+        }
+    }
+    text.split_at(sentence.or(whitespace).unwrap_or(end))
+}
+
 fn split_batches(lines: &[String], to_english: bool) -> Result<Vec<Vec<String>>> {
     let mut groups = Vec::new();
     let mut batch = Vec::new();
     let mut bytes = 0;
     for line in lines {
         let s = line.replace(['\r', '\n'], " ");
-        if s.trim().is_empty() || s.len() > 1100 {
+        if s.trim().is_empty() || s.len() > MAX_BLOCK_BYTES {
             return Err("Empty or oversized text block.".into());
         }
         // A long paragraph can absorb its neighbours into a single output.
         // Give it a separate slot while keeping short UI strings together.
         let separate = to_english && crate::english::standalone(&s);
-        if !batch.is_empty() && (separate || batch.len() == 6 || bytes + s.len() > 1100) {
+        if !batch.is_empty() && (separate || batch.len() == 6 || bytes + s.len() > MAX_BLOCK_BYTES) {
             groups.push(std::mem::take(&mut batch));
             bytes = 0;
         }
@@ -688,6 +748,18 @@ fn split_batches(lines: &[String], to_english: bool) -> Result<Vec<Vec<String>>>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn overlong_input_splits_at_sentence_or_valid_unicode_boundary() {
+        let prior = "This is the first sentence. ";
+        let source = format!("{prior}Follow the instructions");
+        let (left, right) = split_text(&source, 35);
+        assert_eq!(left, prior.trim_end());
+        assert_eq!(right.trim_start(), "Follow the instructions");
+        let source = "字".repeat(400);
+        let (left, right) = split_text(&source, MAX_BLOCK_BYTES);
+        assert_eq!(left.len(), 1098);
+        assert_eq!(format!("{left}{right}"), source);
+    }
     #[test]
     fn preserve_order_at_paragraph_boundaries() {
         let list = vec![

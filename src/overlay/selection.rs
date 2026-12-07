@@ -234,6 +234,13 @@ pub(super) unsafe fn wrap(
                         last = cut
                     }
                 }
+                let char_at = |i: usize| s[points[i].0..].chars().next().unwrap();
+                while last > first + 1
+                    && ("，。！？、；：）》」』】”’".contains(char_at(last))
+                        || "（《「『【“‘".contains(char_at(last - 1)))
+                {
+                    last -= 1;
+                }
             }
             let stops = points[first..=last]
                 .iter()

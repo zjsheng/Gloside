@@ -236,7 +236,14 @@ pub(crate) unsafe fn desktop_line(
         34..=48 => 2,
         _ => 1,
     };
-    render(dc, r, s, px, color, face, align, quality, spacing_em);
+    let flags = align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS;
+    render(dc, r, s, px, color, face, flags, quality, spacing_em);
+}
+
+/// Draw a line measured by the text wrapper with the same 2x font and width.
+pub(crate) unsafe fn wrapped_line(dc: HDC, r: RECT, s: &str, px: i32, color: u32, face: Typeface) {
+    let flags = DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX;
+    render(dc, r, s, px, color, face, flags, 2, 0.);
 }
 
 unsafe fn render(
@@ -246,7 +253,7 @@ unsafe fn render(
     px: i32,
     color: u32,
     face: Typeface,
-    align: u32,
+    flags: u32,
     quality: i32,
     spacing_em: f32,
 ) {
@@ -259,13 +266,7 @@ unsafe fn render(
         let old_spacing = SetTextCharacterExtra(target, (size as f32 * spacing_em).round() as i32);
         SetTextColor(target, ink);
         SetBkMode(target, TRANSPARENT as i32);
-        DrawTextW(
-            target,
-            value.as_ptr(),
-            -1,
-            &mut bounds,
-            align | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS,
-        );
+        DrawTextW(target, value.as_ptr(), -1, &mut bounds, flags);
         SetTextCharacterExtra(target, old_spacing);
         unfont(target, old);
     };

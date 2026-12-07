@@ -1,6 +1,6 @@
 # Gloside built-in terminology rules
 
-Gloside compiles these five source files into the application. Their 300 English ↔ Simplified Chinese rules work in both engines without downloading or configuring a glossary. Personal terms override these rules. Industry downloads that conflict with either side of a built-in pair are excluded from automatic matching.
+Gloside compiles these five source files into the application. Their 311 English ↔ Simplified Chinese rules work in both engines without downloading or configuring a glossary. Personal terms override these rules. Industry downloads that conflict with either side of a built-in pair are excluded from automatic matching.
 
 | File | Scope |
 | --- | --- |
@@ -29,7 +29,7 @@ For English input, at least one phrase in `cues_en` must occur in the same sente
 
 ## 中文贡献指南
 
-这五份源文件包含 300 条内置规则，覆盖软件开发、人工智能、电子与嵌入式、通信工程、机械与材料。规则编译进程序，随应用更新。个人术语优先。
+这五份源文件包含 311 条内置规则，覆盖软件开发、人工智能、电子与嵌入式、通信工程、机械与材料。规则编译进程序，随应用更新。个人术语优先。
 
 文件采用 UTF-8 编码，以制表符分隔，保留上例中的四列表头。含义明确的词对只填英文、简体中文两列，行尾无需补制表符。多义词同时填写两种语言的上下文条件。单元格内不用制表符或换行，不加注释或包裹字段的引号。
 

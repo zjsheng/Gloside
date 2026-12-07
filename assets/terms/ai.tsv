@@ -29,6 +29,8 @@ gradient descent	梯度下降
 hidden layer	隐藏层	neural|network|activation|neuron|weight	神经|网络|激活|神经元|权重
 inference latency	推理延迟
 inference server	推理服务器
+inference	推理	run|model|engine|compute|latency|batch|benchmark	运行|执行|模型|引擎|计算|耗时|延迟|批量|基准|命令
+median	中位数	latency|time|times|duration|memory|working set|sample|samples|benchmark|statistics	延迟|数值|时长|耗时|时间|内存|工作集|测量|统计|样本|毫秒|运行
 knowledge distillation	知识蒸馏
 large language model	大语言模型
 latent space	潜在空间

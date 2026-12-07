@@ -1,4 +1,7 @@
+mod long_image;
+mod scroll_capture;
 mod selection;
+pub use scroll_capture::{CANCEL_KEY as SCROLL_CANCEL_KEY, TIMER as SCROLL_TIMER};
 use crate::{
     bitmap::*,
     fonts::label_face,
@@ -14,6 +17,7 @@ pub enum View {
     Original,
     Bilingual,
     Replacement,
+    Long,
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
@@ -27,6 +31,7 @@ pub enum Action {
     CopySource,
     CopyTranslation,
     Translate,
+    ScrollCapture,
 }
 pub struct Overlay {
     pub screen: Image,
@@ -45,6 +50,7 @@ pub struct Overlay {
     pub waiting: bool,
     pub extracting: bool,
     pub replacement: Option<Image>,
+    long_image: Option<Image>,
     pub unreplaced: usize,
     pub peek: bool,
     pub lines: Vec<Line>,
@@ -52,6 +58,7 @@ pub struct Overlay {
     pub copy_choices: bool,
     pub sources: crate::service::Sources,
     pub status: String,
+    preview_error: Option<&'static str>,
     pub partial: bool,
     pub ticket: usize,
     pub panel: bool,
@@ -61,6 +68,8 @@ pub struct Overlay {
     scroll_y: i32,
     pub omitted: usize,
     pub area: bool,
+    scroll_capture: Option<scroll_capture::Capture>,
+    captured: Option<Image>,
 }
 pub fn pick(a: (i32, i32), b: (i32, i32), w: i32, h: i32) -> RECT {
     let x = a.0.min(b.0).clamp(0, w);
@@ -133,6 +142,7 @@ impl Overlay {
             waiting: false,
             extracting: false,
             replacement: None,
+            long_image: None,
             unreplaced: 0,
             peek: false,
             lines: vec![],
@@ -140,6 +150,7 @@ impl Overlay {
             copy_choices: false,
             sources: Default::default(),
             status: String::new(),
+            preview_error: None,
             partial: false,
             ticket: 0,
             panel: false,
@@ -149,6 +160,8 @@ impl Overlay {
             scroll_y: 0,
             omitted: 0,
             area,
+            scroll_capture: None,
+            captured: None,
         }
     }
     pub unsafe fn extract_text(&mut self, service: &Service, cfg: &Settings) {
@@ -157,7 +170,7 @@ impl Overlay {
         }
         let Some(r) = self.selection else { return };
         let zh = cfg.zh();
-        let Ok(img) = self.screen.crop(r) else {
+        let Some(bmp) = self.source_bmp(r) else {
             self.status = text(zh, "截图不可用，请重试", "Capture unavailable").into();
             return;
         };
@@ -166,8 +179,9 @@ impl Overlay {
             .tx
             .try_send(Work::ExtractText {
                 ticket: self.ticket,
-                bmp: img.bmp(),
+                bmp,
                 ocr_gpu: cfg.ocr,
+                tiled: self.captured.is_some(),
             })
             .is_ok();
         self.status = if self.extracting {
@@ -177,11 +191,21 @@ impl Overlay {
         }
         .into();
     }
+    unsafe fn source_bmp(&self, area: RECT) -> Option<Vec<u8>> {
+        if let Some(img) = &self.captured {
+            Some(img.bmp())
+        } else {
+            self.screen.crop(area).ok().map(|img| img.bmp())
+        }
+    }
     pub unsafe fn submit(&mut self, r: RECT, service: &Service, cfg: &Settings) {
         self.copy_choices = false;
         self.original.clear();
         self.document = false;
+        self.long_image = None;
+        self.preview_error = None;
         self.scroll_y = 0;
+        self.hover = None;
         self.to_english = cfg.english;
         self.waiting = false;
         self.selection = Some(r);
@@ -194,7 +218,7 @@ impl Overlay {
             text(zh, "正在本机翻译…", "Translating locally…")
         }
         .into();
-        let Ok(img) = self.screen.crop(r) else {
+        let Some(bmp) = self.source_bmp(r) else {
             self.waiting = true;
             self.status = "Capture unavailable".into();
             return;
@@ -204,9 +228,10 @@ impl Overlay {
             .try_send(Work::Screen {
                 ticket: self.ticket,
                 epoch: service.cache.epoch(),
-                bmp: img.bmp(),
+                bmp,
                 english: self.to_english,
                 ocr_gpu: cfg.ocr,
+                tiled: self.captured.is_some(),
             })
             .is_err()
         {
@@ -223,6 +248,8 @@ impl Overlay {
         self.clear_text();
         let keep_source = self.partial && self.view == View::Original;
         self.replacement = None;
+        self.long_image = None;
+        self.preview_error = None;
         self.unreplaced = 0;
         let panel = self.panel;
         let offset = self.offset;
@@ -246,6 +273,27 @@ impl Overlay {
             self.status = text(zh, "未找到需要翻译的文字", "No text to translate").into();
             return;
         }
+        if let Some(original) = &self.captured {
+            self.lines = lines;
+            self.partial = partial;
+            if !partial {
+                self.translated = long_image::render(original, &self.lines, self.screen.w, zh);
+                self.view = View::Bilingual;
+                self.panel = self.translated.is_none();
+                self.offset = 0;
+                self.status = format!("{}  {}", self.lines.len(), text(zh, "处译文", "translations"));
+                if self.panel {
+                    self.preview_error = Some(text(
+                        zh,
+                        "双语长图过大 · 可在对照栏查看，或复制全部译文",
+                        "Bilingual image too large · read in panel or copy all translations",
+                    ));
+                } else {
+                    self.scroll_y = original.h.min(self.scroll_limit());
+                }
+            }
+            return;
+        }
         let Ok(im) = self.screen.crop(self.selection.unwrap()) else {
             self.status = "Preview unavailable".into();
             return;
@@ -258,34 +306,17 @@ impl Overlay {
             None
         };
         self.document = sheet.is_some();
-        let (im, omitted) = match sheet {
-            Some(out) => (
-                out,
-                lines
-                    .iter()
-                    .filter(|(_, s, t)| s.trim() == t.trim())
-                    .count(),
-            ),
+        let (im, mut missing) = match sheet {
+            Some(out) => (out, Vec::new()),
             None => crate::reading::bilingual(im, &lines, &self.sources, self.area),
         };
-        self.omitted = omitted;
-        // Avoid covering the original with a panel while results are arriving.
-        self.panel = panel;
-        self.offset = offset.min(lines.len() - 1);
-        self.status = if omitted > 0 {
-            format!(
-                "{} / {}  {}",
-                lines.len() - omitted,
-                lines.len(),
-                text(
-                    zh,
-                    "已放入图中 · 其余按 P 查看，不复制",
-                    "in image · P for extras (not copied)"
-                )
-            )
-        } else {
-            format!("{}  {}", lines.len(), text(zh, "处译文", "translations"))
-        };
+        missing.retain(|&i| Self::has_translation(&lines[i]));
+        self.omitted = missing.len();
+        let auto_panel = self.area && !partial && !keep_source && !panel;
+        let first_missing = missing.first().copied().filter(|_| auto_panel);
+        self.panel = !keep_source && (panel || first_missing.is_some());
+        self.offset = first_missing.unwrap_or(offset.min(lines.len() - 1));
+        self.status = format!("{}  {}", lines.len(), text(zh, "处译文", "translations"));
         self.lines = lines;
         self.translated = Some(im);
         self.view = if keep_source {
@@ -293,6 +324,12 @@ impl Overlay {
         } else {
             View::Bilingual
         };
+    }
+    fn has_translation((_, src, dst): &Line) -> bool {
+        !dst.trim().is_empty() && src.trim() != dst.trim()
+    }
+    pub fn has_results(&self) -> bool {
+        self.translated.is_some() || (self.captured.is_some() && !self.partial && !self.lines.is_empty())
     }
     pub unsafe fn select(&mut self, r: RECT, service: &Service, cfg: &Settings) {
         if self.manual {
@@ -306,11 +343,19 @@ impl Overlay {
         }
     }
     pub unsafe fn choose(&mut self, view: View, zh: bool) {
-        if self.translated.is_none() || (view == View::Replacement && self.partial) {
+        if !self.has_results()
+            || (matches!(view, View::Replacement | View::Long) && self.partial)
+        {
             return;
         }
+        self.preview_error = None;
         if view == View::Replacement && self.replacement.is_none() {
-            let Some(im) = self.selection.and_then(|r| self.screen.crop(r).ok()) else {
+            let source = if let Some(im) = &self.captured {
+                im.crop(rect(0, 0, im.w, im.h)).ok()
+            } else {
+                self.selection.and_then(|r| self.screen.crop(r).ok())
+            };
+            let Some(im) = source else {
                 self.status = text(zh, "无法创建替换预览", "Preview unavailable").into();
                 return;
             };
@@ -323,14 +368,41 @@ impl Overlay {
                     None
                 };
             if self.replacement.is_some() {
-                self.unreplaced = self.omitted;
+                self.unreplaced = self
+                    .lines
+                    .iter()
+                    .filter(|line| !Self::has_translation(line))
+                    .count();
             } else {
                 self.unreplaced = crate::replacement::render(&im, &self.lines, &self.sources).len();
                 self.replacement = Some(im);
             }
         }
+        if view == View::Long && self.long_image.is_none() {
+            self.long_image = if let Some(im) = &self.captured {
+                long_image::render(im, &self.lines, self.screen.w, zh)
+            } else {
+                self.selection
+                    .and_then(|r| self.screen.crop(r).ok())
+                    .and_then(|im| long_image::render(&im, &self.lines, self.screen.w, zh))
+            };
+            if self.long_image.is_none() {
+                self.preview_error = Some(text(
+                    zh,
+                    "长图无法生成，可复制全部译文",
+                    "Long image unavailable · copy all translations as text",
+                ));
+                return;
+            }
+        }
         if self.view != view {
             self.scroll_y = 0;
+            self.view = view;
+            if view == View::Bilingual && self.translated.is_some() {
+                if let Some(original) = &self.captured {
+                    self.scroll_y = original.h.min(self.scroll_limit());
+                }
+            }
         }
         self.panel = false;
         self.view = view;
@@ -340,9 +412,14 @@ impl Overlay {
             View::Original => None,
             View::Bilingual => self.translated.as_ref(),
             View::Replacement => self.replacement.as_ref(),
+            View::Long => self.long_image.as_ref(),
         }
     }
     pub unsafe fn copy(&self, hw: HWND) -> bool {
+        if let Some(original) = &self.captured {
+            return (!self.partial || self.view == View::Original)
+                && self.active_image().unwrap_or(original).copy_to_clipboard(hw);
+        }
         if self.view != View::Original {
             return !self.partial
                 && self
@@ -353,16 +430,19 @@ impl Overlay {
             .and_then(|r| self.screen.crop(r).ok())
             .is_some_and(|im| im.copy_to_clipboard(hw))
     }
+    fn scrollable_preview(&self) -> bool {
+        self.captured.is_some() || self.document || self.view == View::Long
+    }
     fn scroll_limit(&self) -> i32 {
-        if !self.document {
+        if !self.scrollable_preview() {
             return 0;
         }
         let r = self.bounds();
-        self.active_image()
+        self.active_image().or(self.captured.as_ref())
             .map_or(0, |im| (im.h - (r.bottom - r.top)).max(0))
     }
     pub fn scroll_document(&mut self, delta: i32, page: bool) -> bool {
-        if !self.document || self.panel || self.peek {
+        if !self.scrollable_preview() || self.panel || self.peek {
             return false;
         }
         let r = self.bounds();
@@ -381,11 +461,34 @@ impl Overlay {
     }
     // Anchor all three modes to the largest preview, so their controls
     // do not jump under the pointer when switching views.
-    fn bounds(&self) -> RECT {
+    fn preview_bounds(&self) -> RECT {
         let r = self
             .selection
             .unwrap_or(rect(0, 0, self.screen.w, self.screen.h));
+        if let Some(original) = &self.captured {
+            let im = if self.peek { original } else { self.active_image().unwrap_or(original) };
+            let available = (self.screen.h - self.px(122)).max(1);
+            let h = im.h.min(available);
+            return rect(
+                r.left.clamp(0, self.screen.w - im.w),
+                r.top.clamp(0, available - h),
+                im.w,
+                h,
+            );
+        }
         let Some(im) = &self.translated else { return r };
+        if self.view == View::Long {
+            if let Some(sheet) = &self.long_image {
+                let available = (self.screen.h - self.px(122)).max(1);
+                let h = sheet.h.min(available);
+                return rect(
+                    r.left.clamp(0, self.screen.w - sheet.w),
+                    r.top.clamp(0, available - h),
+                    sheet.w,
+                    h,
+                );
+            }
+        }
         if self.document {
             let available = (self.screen.h - self.px(122)).max(1);
             let h =
@@ -414,18 +517,49 @@ impl Overlay {
             h,
         )
     }
+    // On narrow displays reserve a column for the comparison rather than
+    // covering the original with an automatically opened panel.
+    fn comparison_dock(&self, r: RECT) -> Option<i32> {
+        let gap = self.px(16);
+        let panel = self.px(502).min(self.screen.w - 2 * gap);
+        (self.area
+            && self.panel_visible()
+            && !self.scrollable_preview()
+            && r.left.max(self.screen.w - r.right) < panel + 2 * gap)
+            .then(|| panel.min(self.screen.w / 2))
+    }
+    fn bounds(&self) -> RECT {
+        let r = self.preview_bounds();
+        let Some(panel) = self.comparison_dock(r) else {
+            return r;
+        };
+        let width = (self.screen.w - panel - self.px(32)).max(1);
+        let w = (r.right - r.left).min(width);
+        let h = ((r.bottom - r.top) * w / (r.right - r.left).max(1)).max(1);
+        rect(r.left.clamp(0, width - w), r.top, w, h)
+    }
     // Measure the toolbar once in logical units. Painting and hit testing
     // share these coordinates, including on small or high-DPI displays.
     fn px(&self, n: i32) -> i32 {
+        let toolbar_width = if self.has_long_button() {
+            875.
+        } else if self.copy_choices {
+            790.
+        } else {
+            766.
+        };
         let scale = self
             .scale
             .clamp(0.8, 3.0)
-            .min(self.screen.w as f32 / 766.)
+            .min(self.screen.w as f32 / toolbar_width)
             .min(self.screen.h as f32 / 180.);
         (n as f32 * scale).round() as i32
     }
+    fn has_long_button(&self) -> bool {
+        self.area && self.captured.is_none() && self.has_results() && !self.waiting && !self.copy_choices
+    }
     pub fn copy_content(&self, action: Action) -> Option<String> {
-        if self.partial || (!self.copy_choices && self.translated.is_some()) {
+        if self.partial || (!self.copy_choices && self.has_results()) {
             return None;
         }
         let s = match action {
@@ -443,14 +577,22 @@ impl Overlay {
     }
     pub fn buttons(&self) -> Vec<(RECT, Action)> {
         let r = self.bounds();
-        let items: &[(i32, Action)] = if self.waiting {
+        let items: &[(i32, Action)] = if self.waiting && self.manual && self.captured.is_none() {
+            &[
+                (110, Action::Translate),
+                (114, Action::CopyText),
+                (140, Action::ScrollCapture),
+                (82, Action::Cancel),
+                (148, Action::Copy),
+            ]
+        } else if self.waiting {
             &[
                 (110, Action::Translate),
                 (114, Action::CopyText),
                 (82, Action::Cancel),
                 (148, Action::Copy),
             ]
-        } else if self.translated.is_none() {
+        } else if !self.has_results() {
             if self.original.is_empty() {
                 &[(128, Action::Cancel), (190, Action::Copy)]
             } else {
@@ -468,7 +610,18 @@ impl Overlay {
                 (108, Action::Panel),
                 (83, Action::Back),
                 (124, Action::CopySource),
-                (138, Action::CopyTranslation),
+                (157, Action::CopyTranslation),
+            ]
+        } else if self.has_long_button() {
+            &[
+                (84, Action::View(View::Original)),
+                (87, Action::View(View::Bilingual)),
+                (101, Action::View(View::Replacement)),
+                (108, Action::Panel),
+                (109, Action::View(View::Long)),
+                (83, Action::Cancel),
+                (114, Action::CopyText),
+                (148, Action::Copy),
             ]
         } else {
             &[
@@ -527,7 +680,7 @@ impl Overlay {
         self.selection.is_some()
             && !self.waiting
             && !self.partial
-            && (self.translated.is_some() || (self.ticket != 0 && !self.sources.is_empty()))
+            && (self.has_results() || (self.ticket != 0 && !self.sources.is_empty()))
     }
     fn chip(&self, first: RECT) -> RECT {
         let p = |n| self.px(n);
@@ -543,6 +696,13 @@ impl Overlay {
         self.chip(self.buttons()[0].0)
     }
     pub fn hit_test(&self, x: i32, y: i32) -> Option<Action> {
+        if self.scrolling() {
+            return self
+                .scroll_buttons(self.scroll_bar(self.selection?))
+                .into_iter()
+                .find(|(r, _)| inside(*r, x, y))
+                .map(|(_, action)| action);
+        }
         let buttons = self.buttons();
         if self.can_reverse() && inside(self.chip(buttons[0].0), x, y) {
             return Some(Action::Reverse);
@@ -570,6 +730,20 @@ impl Overlay {
             (false, _) => format!("{replaced}/{total} replaced  ·  P for all translations"),
         }
     }
+    fn bilingual_coverage(&self, zh: bool) -> String {
+        let total = self
+            .lines
+            .iter()
+            .filter(|line| Self::has_translation(line))
+            .count();
+        let shown = total.saturating_sub(self.omitted);
+        match (zh, self.panel) {
+            (true, true) => format!("图内显示 {shown} 处 · 另有 {} 处见对照栏", self.omitted),
+            (true, false) => format!("图内显示 {shown} 处 · 对照栏可查看其余 {} 处", self.omitted),
+            (false, true) => format!("{shown} in image · {} more in panel", self.omitted),
+            (false, false) => format!("{shown} in image · Open panel for {} more", self.omitted),
+        }
+    }
     unsafe fn toolbar(&self, dc: HDC, zh: bool) {
         let p = |n| self.px(n);
         let palette = self.palette();
@@ -585,10 +759,36 @@ impl Overlay {
             text(zh, "选择要复制的文本", "Choose text to copy").into()
         } else if reverse_hover {
             text(zh, "切换方向并重新翻译", "Reverse and translate").into()
-        } else if reversible && self.translated.is_none() {
+        } else if reversible && !self.has_results() {
             text(zh, "无匹配文字，可切换方向", "No match · try reversing").into()
         } else if manual {
             self.status.clone()
+        } else if let Some(error) = self.preview_error {
+            error.into()
+        } else if self.captured.is_some() && self.has_results() && !self.partial {
+            match self.view {
+                View::Original => text(zh, "滚轮阅读原始长图", "Scroll to read the original"),
+                View::Replacement => text(zh, "滚轮阅读 · 复制整张长图", "Scroll to read · Copy full image"),
+                _ => text(zh, "上方为原图，下方为完整译文 · 滚轮阅读", "Original above, full translation below · scroll to read"),
+            }.into()
+        } else if self.view == View::Long {
+            if self.scroll_limit() > 0 {
+                text(zh, "滚轮阅读 · 复制整张长图", "Scroll to read · Copy full image")
+            } else {
+                text(zh, "双语长图 · 含全部翻译结果", "Long image · all translation results")
+            }
+            .into()
+        } else if self.view == View::Bilingual && self.omitted > 0 && !self.partial {
+            if self.hover == Some(Action::Copy) {
+                text(
+                    zh,
+                    "仅复制截图内显示的译文",
+                    "Copies only the translations shown in the image",
+                )
+                .into()
+            } else {
+                self.bilingual_coverage(zh)
+            }
         } else if self.document
             && self.view != View::Original
             && !self.panel
@@ -625,8 +825,8 @@ impl Overlay {
         } else {
             self.status.clone()
         };
-        let done = self.translated.is_some() && !self.partial;
-        let warn = (reversible && self.translated.is_none())
+        let done = self.has_results() && !self.partial;
+        let warn = (reversible && !self.has_results())
             || (self.waiting && !manual && !self.extracting)
             || (self.view == View::Replacement && self.unreplaced > 0)
             || (self.view == View::Bilingual && self.omitted > 0);
@@ -716,7 +916,7 @@ impl Overlay {
             rect(x + p(3), y - p(6), w - p(6), p(1).max(1)),
             palette.line,
         );
-        if self.translated.is_some() {
+        if self.has_results() {
             round(
                 dc,
                 rect(x, y, btn[2].0.right - x, p(44)),
@@ -734,9 +934,10 @@ impl Overlay {
             let active =
                 action == Action::View(self.view) || (action == Action::Panel && self.panel);
             let disabled = (self.extracting
-                && matches!(action, Action::Translate | Action::CopyText))
+                && matches!(action, Action::Translate | Action::CopyText | Action::ScrollCapture))
                 || self.partial
                     && (action == Action::View(View::Replacement)
+                        || action == Action::View(View::Long)
                         || action == Action::CopyText
                         || (action == Action::Copy && self.view != View::Original));
             let primary = (matches!(action, Action::Translate | Action::CopyTranslation)
@@ -748,20 +949,30 @@ impl Overlay {
                 Action::View(View::Original) => text(zh, "原文", "Original"),
                 Action::View(View::Bilingual) => text(zh, "双语", "Bilingual"),
                 Action::View(View::Replacement) => text(zh, "替换原文", "Replace"),
+                Action::View(View::Long) => text(zh, "双语长图", "Long image"),
                 Action::Translate => text(zh, "翻译", "Translate"),
+                Action::ScrollCapture => text(zh, "滚动截图", "Scrolling capture"),
                 Action::Back => text(zh, "返回", "Back"),
-                Action::CopySource if self.translated.is_none() => {
+                Action::CopySource if !self.has_results() => {
                     text(zh, "复制文本", "Copy text")
                 }
                 Action::CopySource => text(zh, "复制原文", "Copy source"),
-                Action::CopyTranslation => text(zh, "复制译文", "Copy translation"),
+                Action::CopyTranslation => text(zh, "复制全部译文", "Copy all translations"),
                 Action::CopyText if self.extracting => text(zh, "识别中…", "Reading…"),
                 Action::CopyText => text(zh, "复制文本", "Copy text"),
                 Action::Cancel => text(zh, "取消", "Cancel"),
                 Action::Panel => text(zh, "对照栏", "Panel"),
                 Action::Copy if disabled => text(zh, "翻译中…", "Working…"),
+                Action::Copy if self.captured.is_some() && self.active_image().is_some() => {
+                    text(zh, "复制长图", "Copy long image")
+                }
+                Action::Copy if self.captured.is_some() => text(zh, "复制原长图", "Copy original"),
                 Action::Copy if self.view == View::Original => {
                     text(zh, "复制原图", "Copy original")
+                }
+                Action::Copy if self.view == View::Long => text(zh, "复制长图", "Copy full image"),
+                Action::Copy if self.view == View::Bilingual && self.omitted > 0 => {
+                    text(zh, "复制图内结果", "Copy image only")
                 }
                 Action::Copy => text(zh, "复制图片", "Copy image"),
             };
@@ -942,8 +1153,9 @@ impl Overlay {
         let palette = self.palette();
         let (w, h) = (self.screen.w, self.screen.h);
         let area = self.bounds();
-        let mut pw = p(502).min(w - p(32));
-        let mut x = if area.left >= w - area.right {
+        let dock = self.comparison_dock(self.preview_bounds());
+        let mut pw = dock.unwrap_or_else(|| p(502).min(w - p(32)));
+        let mut x = if dock.is_none() && area.left >= w - area.right {
             p(16)
         } else {
             w - p(16) - pw
@@ -953,9 +1165,9 @@ impl Overlay {
         let mut top = p(16);
         let mut limit = h - p(16);
         if x < bar.right + p(8) && x + pw > bar.left - p(8) {
-            if bar.left >= pw + p(24) {
+            if dock.is_none() && bar.left >= pw + p(24) {
                 x = p(16)
-            } else if w - bar.right >= pw + p(24) {
+            } else if dock.is_none() && w - bar.right >= pw + p(24) {
                 x = w - p(16) - pw
             } else if bar.top >= h - bar.bottom {
                 limit = bar.top - p(8)
@@ -969,7 +1181,7 @@ impl Overlay {
         // the selection. Prefer the side next to the toolbar so both stay
         // visible. If there is no room for a complete pair, keep the wider
         // floating panel above instead.
-        if x < area.right && x + pw > area.left && area.bottom + p(12) > top {
+        if dock.is_none() && x < area.right && x + pw > area.left && area.bottom + p(12) > top {
             let start = area.bottom + p(11);
             let free_left = bar.left - p(24);
             let free_right = w - bar.right - p(24);
@@ -1163,11 +1375,156 @@ impl Overlay {
             }
         }
     }
+    pub fn scrolling(&self) -> bool {
+        self.scroll_capture.is_some()
+    }
+
+    fn scroll_side(&self, area: RECT) -> Option<i32> {
+        let clearance = self.px(516);
+        if self.screen.w - area.right >= clearance {
+            Some(area.right + self.px(8))
+        } else if area.left >= clearance {
+            Some(area.left - self.px(508))
+        } else {
+            None
+        }
+    }
+
+    fn scroll_bar(&self, area: RECT) -> RECT {
+        let p = |n| self.px(n);
+        let width = p(500);
+        let h = p(86);
+        let gap = p(8);
+        let left = ((area.left + area.right - width) / 2).clamp(gap, self.screen.w - width - gap);
+        if area.bottom + h + 2 * gap <= self.screen.h {
+            rect(left, area.bottom + gap, width, h)
+        } else if area.top >= h + 2 * gap {
+            rect(left, area.top - h - gap, width, h)
+        } else {
+            let side = self.scroll_side(area).unwrap();
+            let top = (area.bottom - h).clamp(gap, self.screen.h - h - gap);
+            rect(side, top, width, h)
+        }
+    }
+
+    fn scroll_buttons(&self, bar: RECT) -> [(RECT, Action); 3] {
+        let p = |n| self.px(n);
+        let y = bar.bottom - p(45);
+        [
+            (rect(bar.right - p(380), y, p(101), p(35)), Action::Cancel),
+            (rect(bar.right - p(272), y, p(110), p(35)), Action::Translate),
+            (rect(bar.right - p(154), y, p(142), p(35)), Action::Copy),
+        ]
+    }
+
+    fn scroll_area(&self, mut area: RECT) -> RECT {
+        let space = self.px(104);
+        if area.top < space && self.screen.h - area.bottom < space && self.scroll_side(area).is_none() {
+            area.bottom = self.screen.h - space;
+        }
+        area
+    }
+
+    pub unsafe fn start_scroll(&mut self, hwnd: HWND, zh: bool) {
+        if !self.manual || !self.waiting || self.extracting {
+            return;
+        }
+        let Some(area) = self.selection.map(|r| self.scroll_area(r)) else { return };
+        if area.right - area.left < self.px(80) || area.bottom - area.top < self.px(96) {
+            self.status = text(zh, "选区太小，请重新框选", "Select a larger scrolling area").into();
+            return;
+        }
+        let bar = self.scroll_bar(area);
+        if let Some(capture) = scroll_capture::Capture::start(hwnd, area, bar, self.px(2).max(1)) {
+            self.selection = Some(area);
+            self.hover = None;
+            self.scroll_capture = Some(capture);
+        } else {
+            self.status = text(
+                zh,
+                "无法开始滚动截图，请在同一个窗口内框选",
+                "Select an area inside a single window to scroll",
+            )
+            .into();
+        }
+    }
+
+    pub unsafe fn update_scroll(&mut self) -> bool {
+        self.scroll_capture.as_mut().is_some_and(|capture| capture.tick())
+    }
+
+    pub unsafe fn copy_scroll(&mut self) -> bool {
+        self.scroll_capture.as_mut().is_some_and(|capture| capture.copy())
+    }
+
+    pub unsafe fn translate_scroll(&mut self, service: &Service, cfg: &Settings) -> bool {
+        let Some(capture) = self.scroll_capture.as_mut() else { return false };
+        let Ok(original) = capture.snapshot() else { return false };
+        self.scroll_capture = None;
+        self.captured = Some(original);
+        self.view = View::Original;
+        self.submit(self.selection.unwrap(), service, cfg);
+        true
+    }
+
+    unsafe fn paint_scroll(&self, dc: HDC, zh: bool, capture: &scroll_capture::Capture) {
+        let area = self.selection.unwrap();
+        let p = |n| self.px(n);
+        let palette = self.palette();
+        let brush = CreateSolidBrush(palette.main);
+        for d in 1..=p(2).max(1) {
+            let mut frame = area;
+            InflateRect(&mut frame, d, d);
+            FrameRect(dc, &frame, brush);
+        }
+        DeleteObject(brush);
+        let bar = self.scroll_bar(area);
+        self.surface(dc, bar);
+        let (w, h) = capture.dimensions();
+        ui_label(
+            dc,
+            rect(bar.left + p(14), bar.top + p(7), p(472), p(27)),
+            &format!("{}   ·   {w} × {h}", capture.hint(zh)),
+            p(14),
+            palette.ink,
+            false,
+        );
+        fill(dc, rect(bar.left + p(12), bar.top + p(35), p(476), p(1).max(1)), palette.line);
+        for (bounds, action) in self.scroll_buttons(bar) {
+            let primary = action == Action::Translate;
+            let hovered = Some(action) == self.hover;
+            let bg = match (primary, hovered) {
+                (true, true) => palette.mainhover,
+                (true, false) => palette.main,
+                (false, true) => palette.hover,
+                _ => palette.soft,
+            };
+            round(dc, bounds, p(8), bg, bg);
+            caption(
+                dc,
+                bounds,
+                match action {
+                    Action::Translate => text(zh, "翻译", "Translate"),
+                    Action::Copy => text(zh, "复制长图", "Copy long image"),
+                    _ => text(zh, "取消", "Cancel"),
+                },
+                p(14),
+                if primary { palette.primary_text } else { palette.ink },
+                primary,
+                DT_CENTER,
+            );
+        }
+    }
+
     pub unsafe fn paint(&self, dc: HDC, zh: bool) {
+        if let Some(capture) = &self.scroll_capture {
+            self.paint_scroll(dc, zh, capture);
+            return;
+        }
         let w = self.screen.w;
         let h = self.screen.h;
         BitBlt(dc, 0, 0, w, h, self.screen.dc, 0, 0, SRCCOPY);
-        if self.peek {
+        if self.peek && self.captured.is_none() {
             return;
         }
         let r = self
@@ -1184,7 +1541,7 @@ impl Overlay {
                 fill(shade.dc, rect(0, 0, 1, 1), rgb(0x15262d));
                 GdiAlphaBlend(dc, 0, 0, w, h, shade.dc, 0, 0, 1, 1, blend);
             }
-            if let Some(r) = r.filter(|_| self.translated.is_none()) {
+            if let Some(r) = r.filter(|_| self.translated.is_none() && self.captured.is_none()) {
                 BitBlt(
                     dc,
                     r.left,
@@ -1217,7 +1574,13 @@ impl Overlay {
             self.guide(dc, zh, r);
             return;
         }
-        if let Some(sheet) = &self.translated {
+        if let Some(original) = &self.captured {
+            let image = if self.peek { original } else { self.active_image().unwrap_or(original) };
+            let dest = self.bounds();
+            let dh = dest.bottom - dest.top;
+            let y = self.scroll_y.min((image.h - dh).max(0));
+            self.paint_scrolled_image(dc, dest, image, y);
+        } else if let Some(sheet) = &self.translated {
             let sel = self.selection.unwrap();
             let dest = self.bounds();
             let (dw, dh) = (dest.right - dest.left, dest.bottom - dest.top);
@@ -1233,8 +1596,8 @@ impl Overlay {
             };
             if self.document && self.view == View::Original {
                 BitBlt(dc, sel.left, sel.top, sw, sh, src, sx, sy, SRCCOPY);
-            } else if self.document {
-                let left = sel.left.min(self.screen.w - sw);
+            } else if self.scrollable_preview() {
+                let left = dest.left;
                 let offset = self.scroll_y.min(self.scroll_limit());
                 BitBlt(
                     dc,
@@ -1277,15 +1640,53 @@ impl Overlay {
                 }
             }
         }
+        if self.peek {
+            return;
+        }
         if self.panel && self.view != View::Original {
             self.comparison(dc, zh);
         }
         self.toolbar(dc, zh);
     }
+
+    unsafe fn paint_scrolled_image(&self, dc: HDC, dest: RECT, image: &Image, offset: i32) {
+        let height = dest.bottom - dest.top;
+        BitBlt(dc, dest.left, dest.top, image.w, height.min(image.h), image.dc, 0, offset, SRCCOPY);
+        if image.h > height {
+            let track = self.px(4).max(2);
+            let thumb = ((i64::from(height) * i64::from(height) / i64::from(image.h)) as i32)
+                .max(self.px(24))
+                .min(height);
+            let top = dest.top + (i64::from(height - thumb) * i64::from(offset) / i64::from(image.h - height)) as i32;
+            let color = self.palette().main;
+            round(
+                dc,
+                rect(dest.right - track - 1, top, track, thumb),
+                track / 2,
+                color,
+                color,
+            );
+        }
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scroll_controls_stay_outside_the_pixels_being_captured() {
+        unsafe {
+            let o = Overlay::new(Image::new(1400, 850).unwrap(), true);
+            let tall = o.scroll_area(rect(30, 0, 540, 850));
+            let side = o.scroll_bar(tall);
+            assert_eq!(tall.bottom, 850);
+            assert!(side.left > tall.right && side.right < 1400 && side.bottom < 850);
+
+            let full = o.scroll_area(rect(0, 0, 1400, 850));
+            let below = o.scroll_bar(full);
+            assert!(below.top > full.bottom && below.bottom < 850);
+        }
+    }
     #[test]
     fn scroll_reads_the_final_row_without_cropping_the_copy() {
         unsafe {
@@ -1313,6 +1714,67 @@ mod tests {
             assert_eq!(o.scroll_y, 0);
             assert!(!o.scroll_document(1, false));
             assert!(o.active_image().is_none());
+        }
+    }
+    #[test]
+    fn crowded_capture_opens_the_missing_pair_and_exports_the_full_long_image() {
+        unsafe {
+            let mut o = Overlay::new(Image::new(720, 480).unwrap(), true);
+            let selection = rect(50, 34, 620, 372);
+            o.selection = Some(selection);
+            fill(o.screen.dc, selection, rgb(0xffffff));
+            let table_rule = rgb(0xadb9c3);
+            for y in [150, 185, 220, 255] {
+                fill(o.screen.dc, rect(80, y, 555, 1), table_rule);
+            }
+            let original = o.screen.crop(selection).unwrap().bmp();
+            o.sources = [[8, 0, 65, 22], [0, 49, 620, 372]].into();
+            let mut lines = vec![([8, 0, 65, 22], "Index".into(), "索引".into())];
+            lines.extend((0..16).map(|i| {
+                let y = 60 + i * 18;
+                (
+                    [95, y, 595, y + 16],
+                    format!("Table cell {} with source content", i + 1),
+                    format!("第 {} 项的译文。{}", i + 1, "这一段需要能够完整阅读。".repeat(7)),
+                )
+            }));
+            o.update_lines(Ok(lines.clone()), true, true);
+            assert!(!o.panel_visible());
+            o.finish(Ok(lines), true);
+            assert!(o.panel_visible());
+            assert_eq!(o.offset, 1);
+            assert_eq!(o.omitted, 16);
+            assert_eq!(o.bilingual_coverage(true), "图内显示 1 处 · 另有 16 处见对照栏");
+
+            let canvas = Image::new(720, 480).unwrap();
+            o.paint(canvas.dc, true);
+            let first = o.first_text_row();
+            assert!(first.left >= o.bounds().right);
+            let long_button = o
+                .buttons()
+                .into_iter()
+                .find(|(_, action)| *action == Action::View(View::Long))
+                .unwrap()
+                .0;
+            assert_eq!(
+                o.hit_test(long_button.left + 3, long_button.top + 3),
+                Some(Action::View(View::Long))
+            );
+            o.choose(View::Long, true);
+            assert!(!o.panel_visible());
+            let sheet = o.active_image().unwrap();
+            assert_eq!(sheet.crop(rect(0, 0, 620, 372)).unwrap().bmp(), original);
+            assert!(sheet.h > o.screen.h);
+            let full_export = sheet.bmp();
+            assert!(o.scroll_document(i32::MAX, true));
+            assert_eq!(o.scroll_y, o.scroll_limit());
+            assert_eq!(o.active_image().unwrap().bmp(), full_export);
+
+            o.copy_choices = true;
+            assert!(o
+                .copy_content(Action::CopyTranslation)
+                .unwrap()
+                .contains("第 16 项的译文"));
         }
     }
     #[test]

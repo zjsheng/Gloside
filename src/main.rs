@@ -23,6 +23,7 @@ mod paragraph;
 mod provider_dialog;
 mod reading;
 mod replacement;
+mod screen_tiles;
 mod service;
 mod settings;
 mod setup;
@@ -119,9 +120,9 @@ impl App {
     }
     unsafe fn finish(&mut self) {
         self.service.cancel();
-        self.current = None;
         ReleaseCapture();
         ShowWindow(self.layer, SW_HIDE);
+        self.current = None;
         // Stay in the tray after closing the preview. Only an explicit user action reopens settings.
     }
     unsafe fn begin(&mut self, area: bool, manual: bool) {
@@ -155,10 +156,6 @@ impl App {
             sample()
         } else {
             // Wait until DWM has composed the hidden settings window.
-            #[link(name = "dwmapi")]
-            extern "system" {
-                fn DwmFlush() -> i32;
-            }
             DwmFlush();
             Image::capture(r)
         };
@@ -454,6 +451,26 @@ impl App {
             return;
         };
         let zh = self.cfg.zh();
+        if state.scrolling() {
+            match action {
+                Action::Copy if state.copy_scroll() => {
+                    self.notice = t(zh, "长图已复制", "Long image copied").into();
+                    self.finish();
+                    return;
+                }
+                Action::Translate if state.translate_scroll(&self.service, &self.cfg) => {
+                    SetForegroundWindow(self.layer);
+                    SetFocus(self.layer);
+                }
+                Action::Cancel => {
+                    self.finish();
+                    return;
+                }
+                _ => {}
+            }
+            redraw(self.layer);
+            return;
+        }
         if matches!(action, Action::Panel | Action::Reverse | Action::View(_)) {
             state.copy_choices = false;
             if state.dragging_text() {
@@ -462,6 +479,7 @@ impl App {
             state.clear_text();
         }
         match action {
+            Action::ScrollCapture => state.start_scroll(self.layer, zh),
             Action::Reverse if state.can_reverse() => {
                 let Some(r) = state.selection else { return };
                 let mut cfg = self.cfg.clone();
@@ -482,7 +500,7 @@ impl App {
                 state.submit(r, &self.service, &cfg);
             }
             Action::CopyText if state.waiting => state.extract_text(&self.service, &self.cfg),
-            Action::CopyText if !state.partial && state.translated.is_some() => {
+            Action::CopyText if !state.partial && state.has_results() => {
                 state.copy_choices = true;
                 state.hover = None;
             }
@@ -517,17 +535,19 @@ impl App {
                 }
             }
             Action::View(v) => {
-                if state.translated.is_some() && !(state.partial && v == View::Replacement) {
+                if state.has_results()
+                    && !(state.partial && matches!(v, View::Replacement | View::Long))
+                {
                     state.reverse_pending = false;
                 }
                 state.choose(v, zh)
             }
-            Action::Panel if state.translated.is_some() => {
+            Action::Panel if state.has_results() => {
                 state.reverse_pending = false;
-                state.panel = !state.panel;
-                if state.panel {
-                    state.view = View::Bilingual;
+                if !state.panel && state.view != View::Bilingual {
+                    state.choose(View::Bilingual, zh);
                 }
+                state.panel = !state.panel;
             }
             Action::Cancel => {
                 self.finish();
@@ -560,6 +580,15 @@ impl App {
     }
     unsafe fn key(&mut self, code: u32) {
         if let Some(panel) = self.current.as_mut() {
+            if panel.scrolling() {
+                match code {
+                    27 => self.finish(),
+                    13 => self.preview_action(Action::Copy),
+                    84 => self.preview_action(Action::Translate),
+                    _ => {}
+                }
+                return;
+            }
             if panel.panel_visible()
                 && GetKeyState(VK_CONTROL as i32) < 0
                 && matches!(code, 65 | 67)
@@ -678,6 +707,11 @@ impl App {
         let y = (l >> 16) as i16 as i32;
         match msg {
             setup::DONE if hw == self.main => self.finish_setup(),
+            WM_TIMER if hw == self.layer && w == overlay::SCROLL_TIMER => {
+                if self.current.as_mut().is_some_and(|o| o.update_scroll()) {
+                    redraw(hw)
+                }
+            }
             WM_TIMER if hw == self.main && w == setup::TIMER && self.page == setup::PAGE => {
                 redraw(hw)
             }
@@ -739,7 +773,7 @@ impl App {
                                         r.map_err(|e| provider_dialog::friendly(self.cfg.zh(), &e)),
                                         self.cfg.zh(),
                                     );
-                                    if o.translated.is_some() {
+                                    if o.has_results() {
                                         if std::mem::take(&mut o.reverse_pending) {
                                             o.choose(View::Replacement, self.cfg.zh());
                                         }
@@ -795,6 +829,11 @@ impl App {
                 }
             }
             DO => self.action(w),
+            WM_HOTKEY if hw == self.layer && w == overlay::SCROLL_CANCEL_KEY as usize => {
+                if self.current.as_ref().is_some_and(|o| o.scrolling()) {
+                    self.finish();
+                }
+            }
             WM_HOTKEY => {
                 if let Some(i) = self.cfg.ids.iter().position(|id| *id == w as i32) {
                     if self.record.is_none() {
@@ -1016,6 +1055,7 @@ unsafe fn sample() -> Result<Image, String> {
 // entire frame is drawable client area, including the custom caption buttons.
 #[link(name = "dwmapi")]
 extern "system" {
+    fn DwmFlush() -> i32;
     fn DwmSetWindowAttribute(hwnd: HWND, attr: u32, value: *const i32, size: u32) -> i32;
     fn DwmExtendFrameIntoClientArea(hwnd: HWND, margins: *const [i32; 4]) -> i32;
 }
@@ -1274,6 +1314,9 @@ unsafe extern "system" fn proc(hw: HWND, msg: u32, w: usize, l: isize) -> isize 
                         if app.paint_meters(dc, ps.rcPaint) {
                             return;
                         }
+                    } else if let Some(o) = app.current.as_ref().filter(|o| o.scrolling()) {
+                        o.paint(dc, app.cfg.zh());
+                        return;
                     }
                     if let Ok(buf) = Image::new(r.right, r.bottom) {
                         if hw == app.main {
@@ -1945,6 +1988,20 @@ mod integration {
         });
         assert_ne!(GetCapture(), layer);
         click_tool(Action::Panel);
+        click_tool(Action::View(View::Long));
+        APP.with(|slot| {
+            let a = slot.borrow();
+            let o = a.as_ref().unwrap().current.as_ref().unwrap();
+            let original = o.screen.crop(o.selection.unwrap()).unwrap();
+            let long = o.active_image().unwrap();
+            assert_eq!(o.view, View::Long);
+            assert!(!o.panel_visible() && long.h > original.h);
+            let x = (long.w - original.w) / 2;
+            assert_eq!(
+                long.crop(rect(x, 0, original.w, original.h)).unwrap().bmp(),
+                original.bmp()
+            );
+        });
         click_tool(Action::View(View::Replacement));
         APP.with(|slot| {
             let a = slot.borrow();

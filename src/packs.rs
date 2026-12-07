@@ -126,7 +126,7 @@ mod tests {
             }
         }
         let entries: Vec<_> = builtins().into_iter().map(|r| r.pair).collect();
-        assert_eq!(entries.len(), 300);
+        assert_eq!(entries.len(), 311);
         crate::glossary::validate(&entries, false).unwrap();
     }
     #[test]

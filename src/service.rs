@@ -16,6 +16,7 @@ pub enum Work {
         ticket: usize,
         bmp: Vec<u8>,
         ocr_gpu: bool,
+        tiled: bool,
     },
     Screen {
         ticket: usize,
@@ -23,6 +24,7 @@ pub enum Work {
         bmp: Vec<u8>,
         english: bool,
         ocr_gpu: bool,
+        tiled: bool,
     },
     Browser(Vec<String>, bool, usize, SyncSender<Reply>),
     Release,
@@ -415,12 +417,23 @@ impl Service {
                         ticket: id,
                         bmp,
                         ocr_gpu,
+                        tiled,
                     }) => {
                         if ticket.load(Ordering::SeqCst) != id {
                             continue;
                         }
                         // Never prewarm translation or send the text to a provider.
-                        let result = engine.recognize_bytes(&bmp, ocr_gpu).map(capture_text);
+                        let mut recognize = |frame: &[u8]| {
+                            if ticket.load(Ordering::SeqCst) != id {
+                                return Err("Cancelled".into());
+                            }
+                            engine.recognize_bytes(frame, ocr_gpu)
+                        };
+                        let result = if tiled {
+                            crate::screen_tiles::recognize(&bmp, recognize)
+                        } else {
+                            recognize(&bmp)
+                        }.map(capture_text);
                         if ticket.load(Ordering::SeqCst) == id {
                             let _ = out.send(Update::Extracted(id, result));
                         }
@@ -431,6 +444,7 @@ impl Service {
                         bmp,
                         english,
                         ocr_gpu,
+                        tiled,
                     }) => {
                         let valid = || ticket.load(Ordering::SeqCst) == id;
                         if !valid() {
@@ -444,14 +458,30 @@ impl Service {
                         let mut used_mt = false;
                         let result = (|| {
                             let online = cache.microsoft(epoch)?;
-                            let (mut blocks, elapsed) =
-                                engine.screen_ocr(&bmp, ocr_gpu, g, !online && !cache.enabled())?;
-                            ocr_ms = elapsed;
+                            let mut recognize = |frame: &[u8]| {
+                                if !valid() {
+                                    return Err("Cancelled".into());
+                                }
+                                let (blocks, elapsed) =
+                                    engine.screen_ocr(frame, ocr_gpu, g, !online && !cache.enabled())?;
+                                ocr_ms += elapsed;
+                                Ok(blocks)
+                            };
+                            let mut blocks = if tiled {
+                                crate::screen_tiles::recognize(&bmp, recognize)?
+                            } else {
+                                recognize(&bmp)?
+                            };
                             drop(bmp);
                             original = capture_text(blocks.clone());
                             sources = blocks.iter().map(|b| b.rect).collect();
                             blocks.sort_by_key(|b| (b.rect[1], b.rect[0]));
-                            blocks = crate::paragraph::group(blocks, english);
+                            let chinese_document = tiled && english;
+                            blocks = if chinese_document {
+                                crate::paragraph::group_chinese_document(blocks)
+                            } else {
+                                crate::paragraph::group(blocks, english)
+                            };
                             let glossary = cache.glossary();
                             blocks.retain(|b| {
                                 crate::filter::should_translate(&b.text, english)
@@ -504,7 +534,9 @@ impl Service {
                                         && english
                                         && crate::english::standalone(&b.text)
                                         && b.text.chars().count() <= 200;
-                                    if !online && english && !intact && b.text.len() > 105 {
+                                    if !online && chinese_document {
+                                        input.extend(glossary.sentences(&b.text));
+                                    } else if !online && english && !intact && b.text.len() > 105 {
                                         input.extend(glossary.clauses(&b.text));
                                     } else {
                                         input.push(b.text.clone());

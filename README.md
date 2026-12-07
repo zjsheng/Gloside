@@ -2,7 +2,11 @@
 
 [简体中文](README.zh-CN.md) · [Model choice](#model-choice) · [Hardware results](#hardware-results) · [Verification](#verification) · [Window tracking and caching experiments](benchmarks/window/window.md) · [Chinese to English and delivery tests](benchmarks/round7/README.md) · [Apache-2.0](LICENSE)
 
-**Windows developer preview · 0.1.0-alpha.3** Translate English ↔ Simplified Chinese offline or with Microsoft Translator. All three shortcuts are customizable.
+**Windows developer preview · 0.1.0-alpha.4** Translate English ↔ Simplified Chinese offline or with Microsoft Translator. All three shortcuts are customizable.
+
+![Gloside translates a selected region, switches views, then translates and copies a scrolling screenshot](docs/demo.gif)
+
+Recorded with Gloside on Windows using a sample page. [Static screenshot](docs/preview.png)
 
 [Code signing policy](docs/code-signing.md) · [Privacy policy](docs/privacy.md)
 
@@ -16,9 +20,9 @@ After screen or region translation, choose **Copy text → Copy source** for all
 
 Use **1** for Original, **2** for Bilingual and **3** for Replace, or cycle with **Tab**. **Enter** copies the selected image. **Esc** cancels without changing the clipboard. Replacement changes only the screenshot. A tightly cropped paragraph can add a reading area below the original in the bilingual image.
 
-Click the language bar on **Translate** to swap languages. Live usage covers Gloside and its workers. Sampling pauses when you leave this page or hide the window. Use **Shortcuts** to change bindings and **Preferences** to select OCR and translation devices, idle unloading and caching.
+To capture content below the visible page, open **Screenshot**, select an area inside one window, and choose **Scrolling capture**. Scroll down inside the frame, then choose **Copy long image** or **Translate**. Translation processes the entire capture in the selected English ↔ Simplified Chinese direction and opens the result at the bilingual transcript. The original is above it, and the direction badge retranslates the same capture. If you scroll past the overlapping portion, scroll back until the frames can join again.
 
-![Gloside translating a generated sample on Windows](docs/preview.png)
+Click the language bar on **Translate** to swap languages. Live usage covers Gloside and its workers. Sampling pauses when you leave this page or hide the window. Use **Shortcuts** to change bindings and **Preferences** to select OCR and translation devices, idle unloading and caching.
 
 ## Try the preview
 
@@ -68,7 +72,7 @@ Both Windows packages download model components on demand. The research below re
 
 ### Custom glossary
 
-Gloside includes [300 built-in terminology rules](assets/terms/README.md). Some terms require context in the same sentence. For example, a server can have a cold start, while a cold start to spring is left to the translation engine. Personal terms take priority. Upgrades preserve personal entries and downloaded glossary settings. The former starter switches no longer apply.
+Gloside includes [311 built-in terminology rules](assets/terms/README.md). Some terms require context in the same sentence. For example, a server can have a cold start, while a cold start to spring is left to the translation engine. Personal terms take priority. Upgrades preserve personal entries and downloaded glossary settings. The former starter switches no longer apply.
 
 **Settings → Term center → Industry glossaries** offers [five larger publisher glossaries](assets/terms/README.md#downloads). Download individual packs to search locally. Enable and save to use matching phrases in either engine. Disable to keep the file without matching, or remove and save to delete it. Downloads are off by default. No Microsoft Translator key is required.
 
