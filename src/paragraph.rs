@@ -158,13 +158,21 @@ fn continuation(a: &Block, b: &Block, english: bool) -> bool {
     let listed = list_item(first);
     let hanging_indent =
         !english && listed && w >= 10 * h && (h / 3..=h * 3 / 2).contains(&(nx - x));
+    // OCR can shave a pixel off the height of a line without descenders.
+    // Only allow extra spacing for two long, left-aligned rows of English prose.
+    let prose_wrap = !english
+        && w >= 20 * h
+        && nw >= 12 * nh
+        && (x - nx).abs() * 2 <= scale
+        && first.split_whitespace().count() >= 5
+        && next.split_whitespace().count() >= 3;
     // OCR boxes may overlap a little even when the baselines are distinct.
     if h.min(nh) <= 0
         || h.min(nh) * 10 < scale * 7
         || gap * 3 < -scale
         // Chinese body text often has 1.6–1.75 line spacing. The other
         // list, alignment and minimum prose checks still apply.
-        || gap > if english { scale * 3 / 4 } else { scale / 2 }
+        || gap > if english || prose_wrap { scale * 3 / 4 } else { scale / 2 }
         || w < h * 6
         || nw < if english { nh } else { nh * 2 }
         || (!hanging_indent && (x - nx).abs() * 2 > scale && (x + r - nx - nr).abs() > scale)
@@ -181,8 +189,17 @@ fn continuation(a: &Block, b: &Block, english: bool) -> bool {
     {
         return false;
     }
+    // An English paragraph introducing an example can end with a short
+    // colon-terminated wrap. Require left-aligned prose, not a field label.
+    let example_tail = !english
+        && next.ends_with(':')
+        && next.starts_with(|c: char| c.is_ascii_lowercase())
+        && w >= 16 * h
+        && (x - nx).abs() * 2 <= scale
+        && first.split_whitespace().count() >= 5;
     // A very short final line is plausible if it closes the sentence.
     if nw * 2 < w
+        && !example_tail
         && !next.ends_with(['.', '!', '?', '。', '？', '！'])
         && !(english && w >= 20 * h && listed && (x - nx).abs() * 2 <= scale)
     {
@@ -218,6 +235,9 @@ fn continuation(a: &Block, b: &Block, english: bool) -> bool {
         first.split_whitespace().count() >= 3
             && first.len() >= 16
             && (next.starts_with(|c: char| c.is_ascii_lowercase())
+                || (prose_wrap && next.strip_prefix('(').is_some_and(|s| {
+                    s.starts_with(|c: char| c.is_ascii_lowercase())
+                }))
                 || unfinished
                 || first.ends_with([',', '—', '-', '–']))
     }
@@ -494,6 +514,59 @@ mod tests {
         assert_eq!(group(vec![a, c], false).len(), 2);
         let c = line([10, 10, 320, 30], "使用这款应用可以浏览所有");
         assert_eq!(group(vec![c, b], true).len(), 2);
+    }
+
+    #[test]
+    fn english_examples_keep_short_final_lines_with_the_sentence() {
+        for (first, tail) in [
+            (
+                "You may see this message while you",
+                "are still learning Python:",
+            ),
+            (
+                "Re-raise it after logging the failure (allowing a",
+                "caller to handle it as well):",
+            ),
+            ("The statement allows an optional from", "clause:"),
+            (
+                "These clean-up actions must be",
+                "executed in every case. For example:",
+            ),
+        ] {
+            let lines = group(
+                vec![line([1, 0, 788, 20], first), line([2, 27, 175, 47], tail)],
+                false,
+            );
+            assert_eq!(lines.len(), 1);
+            assert_eq!(lines[0].text, format!("{first} {tail}"));
+        }
+        for label in ["Settings:", "1. example:", "• more options:"] {
+            assert_eq!(
+                group(
+                    vec![
+                        line([1, 0, 788, 20], "Choose where to save a document"),
+                        line([2, 27, 175, 47], label),
+                    ],
+                    false
+                )
+                .len(),
+                2
+            );
+        }
+    }
+
+    #[test]
+    fn prose_wraps_allow_uneven_heights_and_parenthetical_continuations() {
+        let first = line([2, 431, 801, 446], "In this example the error is detected at the");
+        let end = line([2, 456, 440, 474], "function call because a colon is missing.");
+        assert_eq!(group(vec![first, end], false).len(), 1);
+
+        let first = line([1, 2203, 803, 2224], "The rule applies to derived classes");
+        let tail = "(but not the other way around).";
+        let next = line([2, 2230, 769, 2248], tail);
+        assert_eq!(group(vec![first.clone(), next], false).len(), 1);
+        let separate = line([2, 2245, 769, 2263], tail);
+        assert_eq!(group(vec![first, separate], false).len(), 2);
     }
 
     #[test]

@@ -56,7 +56,7 @@ The button shows a progress ring while working and a checkmark when translations
 - In **UI language**, choose **Follow Chrome** (default), **简体中文** or **English**. This changes the panel and hover hints across tabs without changing translation direction or repeating the job. The extension stores only the language preference and button position locally, with no URLs or page text.
 - Hovering does not collect page text. Clicking the floating translation button or **Translate page** starts translation. Both use the desktop engine. Check settings before clicking if you want to confirm whether Microsoft is enabled. If the engine changes during a job, review the new engine and restart translation.
 - The extension sends text and direction to the local host. In Microsoft mode the host forwards text to Azure. The key stays under desktop control. The extension excludes forms, editable controls, hidden content and code. Ordinary page text may still be private. Translations are inserted into the page DOM and can be read by that site. Avoid sensitive pages.
-- The current snapshot processes rendered text in the top-level document. It skips blocks over 1,100 UTF-8 bytes and sends up to eight blocks and 1,500 units per batch. Frames, shadow roots, PDF viewers and protected browser pages are outside this preview. Page changes can invalidate or remove annotations.
+- The current snapshot processes rendered text in the top-level document. For paragraphs over 1,100 UTF-8 bytes, Gloside sends sentences separately and shows one translation when all parts arrive. Longer sentences split at word, punctuation or grapheme boundaries. Each batch carries up to eight pieces and 1,500 UTF-16 units. If the page changes during translation, check the warning and retry. Frames, shadow roots, PDF viewers and protected browser pages are outside this preview. Page changes can invalidate or remove annotations.
 - A stopped translation can leave completed annotations visible. Choose **Restore** to remove them. Check that the same desktop build is running and that the selected service works before retrying.
 
 ## 简体中文
@@ -93,7 +93,7 @@ The button shows a progress ring while working and a checkmark when translations
 
 桌面端更新后，再点一次「安装 Chrome 扩展」更新文件，然后在 Chrome 扩展管理页重载扩展并刷新网页。移动客户端文件后也请重新配置。旧版客户端可从仓库加载 `extension` 文件夹，再参考上方 PowerShell 命令，使用实际扩展 ID 和当前运行的 `gloside.exe` 路径注册。移除连接时运行带 `-Unregister` 的命令，并在 Chrome 中移除扩展。
 
-扩展仅处理当前页面的主文档，排除表单、可编辑控件、隐藏内容与代码。每批最多 8 段、合计 1500 个 UTF-16 单位，单段超过 1100 个 UTF-8 字节会跳过。受保护页面、内嵌框架及部分特殊布局不支持。扩展将原文和方向发给本机翻译程序，不持久保存翻译记录。微软模式下，桌面端会将网页文字发给 Azure，可能产生费用。扩展不接触密钥。普通正文仍可能含隐私，插入页面的译文也可被该网站读取，请避开敏感页面。
+扩展仅处理当前页面的主文档，排除表单、可编辑控件、隐藏内容与代码。超过 1,100 个 UTF-8 字节的段落会按句拆分，单句过长时再按词、标点或完整字符拆分。每批最多 8 个片段、合计 1,500 个 UTF-16 单位。整段返回后显示一条译文。若页面变化导致跳段，会显示提示，待内容稳定后可重试。受保护页面、内嵌框架及部分特殊布局不支持。扩展将原文和方向发给本机翻译程序，不持久保存翻译记录。微软模式下，桌面端会将网页文字发给 Azure，可能产生费用。扩展不接触密钥。普通正文仍可能含隐私，插入页面的译文也可被该网站读取，请避开敏感页面。
 
 ### 悬浮按钮
 

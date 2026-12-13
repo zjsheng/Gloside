@@ -449,11 +449,53 @@
     return element.innerText?.replace(/\s+/g, " ").trim() ?? "";
   }
 
+  // The native host accepts 1,100 UTF-8 bytes per line. Keep short blocks
+  // intact and split only oversized prose, before constructing relay batches.
+  const encoder = new TextEncoder();
+  const maxBytes = 1100;
+  function splitBlock(text, toEnglish) {
+    if (encoder.encode(text).length <= maxBytes) return [text];
+    const locale = toEnglish ? "zh" : "en";
+    const sentences = new Intl.Segmenter(locale, { granularity: "sentence" });
+    const graphemes = new Intl.Segmenter(locale, { granularity: "grapheme" });
+    const parts = [];
+    for (const {segment} of sentences.segment(text)) {
+      const sentence = segment.trim();
+      if (!sentence) continue;
+      if (encoder.encode(sentence).length <= maxBytes) {
+        parts.push(sentence);
+        continue;
+      }
+      // A single sentence can exceed the limit. Prefer a word or clause
+      // boundary, and never tear apart an emoji or combining sequence.
+      let start = 0, bytes = 0, cut = 0, remainder = 0;
+      for (const {segment: glyph, index} of graphemes.segment(sentence)) {
+        const length = encoder.encode(glyph).length;
+        if (length > maxBytes) return [];
+        if (bytes + length > maxBytes) {
+          const end = cut > start && remainder + length <= maxBytes ? cut : index;
+          const part = sentence.slice(start, end).trim();
+          if (part) parts.push(part);
+          bytes = end === index ? 0 : remainder;
+          start = end;
+        }
+        bytes += length;
+        remainder += length;
+        if (/^[\s,;:，；：、]$/u.test(glyph)) {
+          cut = index + glyph.length;
+          remainder = 0;
+        }
+      }
+      const tail = sentence.slice(start).trim();
+      if (tail) parts.push(tail);
+    }
+    return parts;
+  }
+
   function collect(toEnglish) {
     const list = [];
     const seen = new Set();
     const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let skipped = 0;
     while (walker.nextNode()) {
       const node = walker.currentNode;
       const parent = node.parentElement;
@@ -474,10 +516,9 @@
           /^(中文|简体中文|繁體中文|EN|English)\s*[/|·]\s*(中文|简体中文|繁體中文|EN|English)$/i.test(text)) continue;
       if (toEnglish === null ? !/[A-Za-z\p{Script=Han}]/u.test(text)
         : !(toEnglish ? /\p{Script=Han}/u : /[A-Za-z]/).test(text)) continue;
-      if (new TextEncoder().encode(text).length > 1100) { skipped++; continue; }
       list.push({ el, text });
     }
-    return { list, skipped };
+    return list;
   }
 
   function finish(message, state = "done") {
@@ -507,8 +548,8 @@
     updateBubble();
   }
   function fail() {
-    finish(["Translation stopped. Check the desktop app, provider settings and native host.",
-      "翻译已停止，请检查桌面应用、翻译服务设置和本机连接。"], "error");
+    finish(["Translation stopped after " + live.size + " blocks. Check the desktop app and try again.",
+      "翻译中断，已显示 " + live.size + " 段译文。请检查桌面端后重试。"], "error");
   }
 
   function next(task) {
@@ -517,30 +558,58 @@
     let size = 0;
     while (task.index < task.list.length && batch.length < 8) {
       const item = task.list[task.index];
-      if (size + item.text.length > 1500) break;
+      if (read(item.el) !== item.text) {
+        task.skipped++;
+        task.index++;
+        continue;
+      }
+      if (!item.parts) {
+        item.parts = splitBlock(item.text, task.toEnglish);
+        item.answers = [];
+        if (!item.parts.length) {
+          task.skipped++;
+          task.index++;
+          continue;
+        }
+      }
+      let offset = item.answers.length;
+      while (offset < item.parts.length && batch.length < 8) {
+        const part = item.parts[offset];
+        if (size + part.length > 1500) break;
+        batch.push({ item, part });
+        size += part.length;
+        offset++;
+      }
+      if (offset < item.parts.length) break;
       task.index++;
-      if (read(item.el) !== item.text) { task.skipped++; continue; }
-      batch.push(item);
-      size += item.text.length;
     }
     if (!batch.length) {
-      const { kept, skipped } = task;
+      const { kept, skipped, mixed } = task;
       const elapsed = " · " + ((performance.now() - task.started) / 1000).toFixed(2) + " s";
+      if (skipped || mixed) {
+        finish([
+          "Translation incomplete. " +
+            (skipped ? "Skipped " + skipped + " changed or oversized blocks. " : "") +
+            (mixed ? "Unchanged passages in " + mixed + " long blocks. " : "") +
+            "Check the page and retry.",
+          "翻译未完成。" + (skipped ? "跳过 " + skipped + " 段已变化或无法拆分的内容。" : "") +
+            (mixed ? "有 " + mixed + " 个长段落保留了部分原文。" : "") + "请检查页面后重试。"
+        ], "error");
+        return;
+      }
       finish([
         "Translated " + live.size + (live.size === 1 ? " block." : " blocks.") +
-          (kept ? " Unchanged: " + kept + "." : "") +
-          (skipped ? " Skipped " + skipped + " changed or long blocks." : "") + elapsed,
-        "已翻译 " + live.size + " 个文本块。" + (kept ? " 保留 " + kept + " 个原文。" : "") +
-          (skipped ? " 跳过 " + skipped + " 个已变化或超长的文本块。" : "") + elapsed
+          (kept ? " Unchanged: " + kept + "." : "") + elapsed,
+        "已翻译 " + live.size + " 个文本块。" + (kept ? " 保留 " + kept + " 个原文。" : "") + elapsed
       ]);
       if (!card.hidden) collapse();
       return;
     }
     task.batch = batch;
-    const progress = (task.index - batch.length) + " / " + task.list.length;
+    const progress = (live.size + task.kept + task.skipped) + " / " + task.list.length;
     setStatus("Translating… " + progress, "翻译中… " + progress);
     task.timer = setTimeout(() => { if (job === task) fail(); }, 90000);
-    try { task.port.postMessage({ lines: batch.map(x => x.text), to_english: task.toEnglish, provider: task.provider }); }
+    try { task.port.postMessage({ lines: batch.map(x => x.part), to_english: task.toEnglish, provider: task.provider }); }
     catch { fail(); }
   }
 
@@ -550,7 +619,7 @@
     restore();
     let toEnglish = direction.selectedIndex === 1;
     const autoDirection = card.hidden && !manualDirection;
-    let { list, skipped } = collect(autoDirection ? null : toEnglish);
+    let list = collect(autoDirection ? null : toEnglish);
     if (autoDirection) {
       // Prefer the visible language over a stale or missing HTML lang attribute.
       let han = 0, latin = 0;
@@ -564,8 +633,7 @@
       list = list.filter(item => pattern.test(item.text));
     }
     if (!list.length) {
-      finish(skipped ? ["Blocks exceed 1,100 UTF-8 bytes.", "文本块超过 1100 个 UTF-8 字节。"]
-        : ["No matching text. Check the direction.", "未找到匹配文字，请检查翻译方向。"], "error");
+      finish(["No matching text. Check the direction.", "未找到匹配文字，请检查翻译方向。"], "error");
       return;
     }
     start.disabled = direction.disabled = true;
@@ -574,7 +642,7 @@
     let port;
     try { port = chrome.runtime.connect({ name: "gloside-local" }); }
     catch { fail(); return; }
-    const task = job = { port, provider, list, skipped, toEnglish, index: 0, kept: 0, started };
+    const task = job = { port, provider, list, skipped: 0, mixed: 0, toEnglish, index: 0, kept: 0, started };
     updateBubble();
     port.onDisconnect.addListener(() => {
       void chrome.runtime.lastError;
@@ -594,14 +662,19 @@
       }
       requestAnimationFrame(() => {
         if (job !== task) return;
-        for (const [i, { el, text }] of task.batch.entries()) {
+        for (const [i, { item }] of task.batch.entries()) {
+          item.answers.push(reply.translations[i].trim());
+          if (item.answers.length !== item.parts.length) continue;
+          const { el, text, parts, answers } = item;
           if (read(el) !== text) { task.skipped++; continue; }
-          if (reply.translations[i].trim() === text) { task.kept++; continue; }
+          const unchanged = answers.filter((answer, j) => answer === parts[j]).length;
+          if (unchanged && parts.length > 1) task.mixed++;
+          if (unchanged === parts.length) { task.kept++; continue; }
           const note = document.createElement("span");
           note.dataset.gloside = "";
           note.translate = false;
           note.lang = toEnglish ? "en" : "zh-CN";
-          note.textContent = reply.translations[i];
+          note.textContent = answers.join(toEnglish ? " " : "");
           const compact = el.matches("a,button,label,summary");
           const inline = compact || el.matches("span") || text.length < 24;
           // Keep the page's hierarchy and contrast, without its display effects or bitmap fonts.

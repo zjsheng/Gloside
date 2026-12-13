@@ -249,7 +249,8 @@ async function persistenceChecks(browser) {
           const port = { onDisconnect:{addListener(fn){this.fn=fn;}}, onMessage:{addListener(fn){this.fn=fn;}},
             disconnect(){},postMessage(req){
               window.requests.push(req);
-              const respond=()=>this.onMessage.fn({translations:req.lines.map(s=>"<i>"+s.slice(0,12)+"</i>")});
+              const respond=()=>this.onMessage.fn({translations:req.lines.map(s=>
+                s===window.keep ? s : "<i>"+s.slice(0,12)+"</i>")});
               if (window.hold) window.resume=respond; else queueMicrotask(respond);
             }};
           return port;
@@ -306,7 +307,7 @@ async function persistenceChecks(browser) {
     await click("Translate page");
     await button("Restore original").waitFor();
     await openSettings(page);
-    await page.getByText("Translated 15 blocks.",{exact:false}).waitFor();
+    await page.getByText("Translated 16 blocks.",{exact:false}).waitFor();
     assert.match(await page.getByRole("status").innerText(),/\d+\.\d{2} s$/);
     const reqs = await page.evaluate(()=>requests);
     assert(reqs.length>=3 && reqs.every(r=>r.lines.length<=8 && r.lines.join("").length<=1500 && !r.to_english && r.provider==="offline"));
@@ -316,7 +317,7 @@ async function persistenceChecks(browser) {
     assert.equal(await page.getByRole("button",{name:"Close and restore"}).count(),0);
     await page.keyboard.press("Escape");
     await bubble.waitFor();
-    assert.equal(await page.locator("[data-gloside]").count(),15);
+    assert.equal(await page.locator("[data-gloside]").count(),16);
     await click("Restore original");
     assert.equal(await page.evaluate(()=>requests.length),reqs.length);
     assert.equal(await page.locator("main").innerHTML(),original);
@@ -327,7 +328,7 @@ async function persistenceChecks(browser) {
     assert.equal(await bubble.getAttribute("aria-pressed"),"true");
     assert.equal(await bubble.getAttribute("data-state"),"translated");
     assert.equal(await page.getByRole("combobox").count(),0);
-    assert.equal(await page.locator("[data-gloside]").count(),15);
+    assert.equal(await page.locator("[data-gloside]").count(),16);
     const translatedCount = await page.evaluate(()=>requests.length);
     assert(translatedCount > reqs.length);
     await click("Restore original");
@@ -461,6 +462,65 @@ async function persistenceChecks(browser) {
       await click("恢复原文");
       assert.equal(await page.locator("[data-gloside]").count(),0);
     }
+    // A long paragraph is a single reversible annotation even across several
+    // messages. Inspect the exact chunks and order with the synthetic relay.
+    const reset = async text => {
+      await page.evaluate(()=>window.dispatchEvent(new Event("pagehide")));
+      await page.setContent("<main><p></p></main>");
+      await page.evaluate(t=>{
+        document.querySelector("p").textContent=t;
+        window.requests=[]; window.hold=false; window.resume=null;
+      },text);
+      for (const name of ["auto.js","page.js"]) await page.addScriptTag({content:source(name)});
+      await button("开启网页翻译").waitFor();
+    };
+    const sentences = Array.from({length:19},(_,i)=>"第"+(i+1)+"段，请保留原文，并确认在没有独立显卡的情况下仍然可以翻译。");
+    for (const [text,n] of [
+      ["a".repeat(1099),1], ["b".repeat(1100),1], ["c".repeat(1101),2],
+      ["d".repeat(1096)+"👩‍💻"+"e".repeat(30),2],
+      ["文".repeat(367),2], [sentences.join(""),19]
+    ]) {
+      await reset(text);
+      await click("开启网页翻译");
+      await button("恢复原文").waitFor();
+      const messages=await page.evaluate(()=>requests);
+      const pieces=messages.flatMap(r=>r.lines);
+      assert.equal(pieces.length,n);
+      assert.equal(pieces.join(""),text);
+      assert(pieces.every(part=>part.trim() && Buffer.byteLength(part)<=1100));
+      assert(messages.every(r=>r.lines.length<=8 && r.lines.join("").length<=1500));
+      if(text.includes("👩‍💻")) assert(pieces[1].startsWith("👩‍💻"));
+      if(n===19) assert.deepEqual(pieces,sentences);
+      assert.equal(await page.locator("[data-gloside]").count(),1);
+      assert.equal(await page.locator("[data-gloside]").textContent(),
+        pieces.map(s=>"<i>"+s.slice(0,12)+"</i>").join(messages[0].to_english?" ":""));
+      await click("恢复原文");
+      assert.equal(await page.locator("main p").textContent(),text);
+    }
+    await reset(sentences.join(""));
+    await page.evaluate(s=>window.keep=s,sentences[8]);
+    await click("开启网页翻译");
+    await page.getByRole("status").filter({hasText:"保留了部分原文"}).waitFor();
+    assert.equal(await page.locator("[data-gloside]").count(),1);
+    await click("恢复原文");
+    await page.evaluate(()=>window.keep=null);
+    for (const cancel of [true,false]) {
+      await reset(sentences.join(""));
+      await page.evaluate(()=>window.hold=true);
+      await click("开启网页翻译");
+      await page.waitForFunction(()=>requests.length===1);
+      await page.evaluate(()=>window.resume());
+      await page.waitForFunction(()=>requests.length===2);
+      assert.equal(await page.locator("[data-gloside]").count(),0);
+      if(cancel) await page.locator(".bubble:visible").click();
+      else await page.evaluate(()=>document.querySelector("main p").textContent="正文更新了");
+      await page.evaluate(()=>window.resume());
+      await page.evaluate(()=>new Promise(requestAnimationFrame));
+      if(!cancel) await page.getByRole("status").filter({hasText:"跳过 1 段"}).waitFor();
+      assert.equal(await page.locator("[data-gloside]").count(),0);
+      assert.equal(await page.evaluate(()=>requests.length),2);
+    }
+    console.log("PASS: UTF-8 boundaries, whole graphemes, multi-batch paragraphs, mid-block cancellation and stale-page warning");
     assert.deepEqual(errors,[]);
     console.log("PASS: one-click translate/restore/cancel, hover settings, relay isolation, privacy, batches, rendering, drag, resize, collapse, reinjection, undo, stale replies");
   } finally { await browser.close(); }

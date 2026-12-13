@@ -1,10 +1,10 @@
 # Gloside · Offline screen translation for Windows and Chrome
 
-[简体中文](README.zh-CN.md) · [Download for Windows](https://github.com/zjsheng/Gloside/releases/tag/v0.1.0-alpha.4) · [Chrome setup with screenshots](extension/README.md#setup-on-windows)
+[简体中文](README.zh-CN.md) · [Download for Windows](https://github.com/zjsheng/Gloside/releases/tag/v0.1.0-alpha.5) · [Chrome setup with screenshots](extension/README.md#setup-on-windows)
 
 Gloside is an open-source English ↔ Simplified Chinese translator. Translate a screen selection or an entire scrolling screenshot on Windows, and read bilingual webpages in Chrome with the original text still visible. Translation runs offline by default, with Microsoft Translator available as an option.
 
-**Alpha.4 preview · Windows x64** · [Installation options and model setup](#try-the-preview)
+**Alpha.5 preview · Windows x64** · [Installation options and model setup](#try-the-preview)
 
 ### Translate a scrolling screenshot on Windows
 

@@ -1,10 +1,10 @@
 # Gloside · Windows 离线截图翻译与 Chrome 网页双语翻译
 
-[English](README.md) · [下载 Windows 版](https://github.com/zjsheng/Gloside/releases/tag/v0.1.0-alpha.4) · [Chrome 扩展图文安装指南](extension/README.md#简体中文)
+[English](README.md) · [下载 Windows 版](https://github.com/zjsheng/Gloside/releases/tag/v0.1.0-alpha.5) · [Chrome 扩展图文安装指南](extension/README.md#简体中文)
 
 Gloside 是一款开源的中英双向翻译工具。可以在 Windows 上框选翻译，也可以滚动截取整段内容后翻译长图。用 Chrome 阅读网页时，译文会显示在原文旁边或下方。默认使用本地离线翻译，也可切换为微软翻译。
 
-**Alpha.4 预览版 · Windows x64** · [安装方式与模型配置](#试用预览版)
+**Alpha.5 预览版 · Windows x64** · [安装方式与模型配置](#试用预览版)
 
 ### Windows 滚动截图翻译
 
