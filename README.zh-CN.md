@@ -1,12 +1,22 @@
-# Gloside · 原文旁边读译文
+# Gloside · Windows 离线截图翻译与 Chrome 网页双语翻译
 
-[English](README.md) · [模型对比](#模型选择) · [设备实测](#设备实测) · [复核与贡献](#复核与贡献) · [窗口跟随与缓存实测](benchmarks/window/window.zh-CN.md) · [第七轮中译英与分发实测](benchmarks/round7/README.zh-CN.md) · [Apache-2.0](LICENSE)
+[English](README.md) · [下载 Windows 版](https://github.com/zjsheng/Gloside/releases/tag/v0.1.0-alpha.4) · [Chrome 扩展图文安装指南](extension/README.md#简体中文)
 
-**Windows 开发预览版 · 0.1.0-alpha.4** 支持中英双向翻译，可选本地离线或微软翻译。三个快捷键都可以在设置中修改。
+Gloside 是一款开源的中英双向翻译工具。可以在 Windows 上框选翻译，也可以滚动截取整段内容后翻译长图。用 Chrome 阅读网页时，译文会显示在原文旁边或下方。默认使用本地离线翻译，也可切换为微软翻译。
+
+**Alpha.4 预览版 · Windows x64** · [安装方式与模型配置](#试用预览版)
+
+### Windows 滚动截图翻译
 
 ![Gloside 中文版演示，包含框选翻译、切换视图、滚动截图翻译和复制长图](docs/demo.zh-CN.gif)
 
-使用 Gloside 在 Windows 上对示例页面录制。 [静态截图](docs/preview.png)
+### Chrome 网页双语翻译
+
+![Gloside 在 Chrome 完成网页翻译，英文原文下方显示简体中文译文](docs/chrome-extension/bilingual-demo.gif)
+
+以上演示均使用 Gloside 在 Windows 上录制。 [静态截图](docs/preview.png)
+
+[模型对比](#模型选择) · [设备实测](#设备实测) · [复核与贡献](#复核与贡献) · [窗口跟随与缓存实测](benchmarks/window/window.zh-CN.md) · [第七轮中译英与分发实测](benchmarks/round7/README.zh-CN.md) · [Apache-2.0](LICENSE)
 
 [代码签名政策（Code signing policy）](docs/code-signing.zh-CN.md) · [隐私说明](docs/privacy.zh-CN.md)
 

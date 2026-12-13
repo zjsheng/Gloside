@@ -1,12 +1,22 @@
-# Gloside · Read translations beside the original
+# Gloside · Offline screen translation for Windows and Chrome
 
-[简体中文](README.zh-CN.md) · [Model choice](#model-choice) · [Hardware results](#hardware-results) · [Verification](#verification) · [Window tracking and caching experiments](benchmarks/window/window.md) · [Chinese to English and delivery tests](benchmarks/round7/README.md) · [Apache-2.0](LICENSE)
+[简体中文](README.zh-CN.md) · [Download for Windows](https://github.com/zjsheng/Gloside/releases/tag/v0.1.0-alpha.4) · [Chrome setup with screenshots](extension/README.md#setup-on-windows)
 
-**Windows developer preview · 0.1.0-alpha.4** Translate English ↔ Simplified Chinese offline or with Microsoft Translator. All three shortcuts are customizable.
+Gloside is an open-source English ↔ Simplified Chinese translator. Translate a screen selection or an entire scrolling screenshot on Windows, and read bilingual webpages in Chrome with the original text still visible. Translation runs offline by default, with Microsoft Translator available as an option.
+
+**Alpha.4 preview · Windows x64** · [Installation options and model setup](#try-the-preview)
+
+### Translate a scrolling screenshot on Windows
 
 ![Gloside translates a selected region, switches views, then translates and copies a scrolling screenshot](docs/demo.gif)
 
-Recorded with Gloside on Windows using a sample page. [Static screenshot](docs/preview.png)
+### Read bilingual webpages in Chrome
+
+![The Gloside Chrome extension finishes translating English paragraphs and displays Simplified Chinese below the original text](docs/chrome-extension/bilingual-demo.gif)
+
+Recorded on Windows with Gloside. [Static screenshot](docs/preview.png)
+
+[Model choice](#model-choice) · [Hardware results](#hardware-results) · [Verification](#verification) · [Window tracking and caching experiments](benchmarks/window/window.md) · [Chinese to English and delivery tests](benchmarks/round7/README.md) · [Apache-2.0](LICENSE)
 
 [Code signing policy](docs/code-signing.md) · [Privacy policy](docs/privacy.md)
 
